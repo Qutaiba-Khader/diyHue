@@ -60,6 +60,7 @@ lastAppliedFrame = {}
 YeelightConnections = {}
 NO_DATA_TIMEOUT = 10.0     # s without a frame once streaming started: end the stream (like a real bridge)
 HANDSHAKE_TIMEOUT = 20.0   # s without a first frame after the start
+NATIVE_UDP_PORT = 2100     # entertainment port of native lights without "udp_port" in their protocol_cfg
 _OWN_PROCS = []            # openssl s_server processes started by this bridge (only these are killed)
 
 _NO_CA_ARGS = None
@@ -475,19 +476,18 @@ def _entertainmentService(group, user, session):
                         continue
                     _update_light_state(light, r, g, b, bri, x, y)
                     if proto in ["native", "native_multi", "native_single"]:
-                        if light.protocol_cfg["ip"] not in nativeLights:
-                            nativeLights[light.protocol_cfg["ip"]] = {}
+                        device = nativeLights.setdefault(native_udp_address(light.protocol_cfg), {})
                         if light.modelid in ["LCX001", "LCX002", "LCX003", "915005987201", "LCX004"]:
                             if api == 1:
                                 if dev_type == 1:  # individual strip address
-                                    nativeLights[light.protocol_cfg["ip"]][dev_id] = [r, g, b]
+                                    device[dev_id] = [r, g, b]
                                 else:
                                     for segment in range(7):
-                                        nativeLights[light.protocol_cfg["ip"]][segment] = [r, g, b]
+                                        device[segment] = [r, g, b]
                             else:
-                                nativeLights[light.protocol_cfg["ip"]][light_nr] = [r, g, b]
+                                device[light_nr] = [r, g, b]
                         else:
-                            nativeLights[light.protocol_cfg["ip"]][light.protocol_cfg["light_nr"] - 1] = [r, g, b]
+                            device[light.protocol_cfg["light_nr"] - 1] = [r, g, b]
                     elif proto == "esphome":
                         if light.protocol_cfg["ip"] not in esphomeLights:
                             esphomeLights[light.protocol_cfg["ip"]] = {}
@@ -512,11 +512,11 @@ def _entertainmentService(group, user, session):
                         non_UDP_lights.append(light)
 
                 if nativeLights:
-                    for ip in nativeLights.keys():
+                    for address in nativeLights.keys():
                         udpmsg = bytearray()
-                        for light_index in nativeLights[ip].keys():
-                            udpmsg += bytes([light_index]) + bytes(nativeLights[ip][light_index][:3])
-                        _udp_socket().sendto(udpmsg, (ip.split(":")[0], 2100))
+                        for light_index in nativeLights[address].keys():
+                            udpmsg += bytes([light_index]) + bytes(nativeLights[address][light_index][:3])
+                        _udp_socket().sendto(udpmsg, address)
                 if esphomeLights:
                     for ip in esphomeLights.keys():
                         _udp_socket().sendto(bytes([0]) + bytes(esphomeLights[ip]["color"]), (ip.split(":")[0], 2100))
@@ -607,6 +607,15 @@ def _update_light_state(light, r, g, b, bri, x, y):
 
 
 _UDP_SOCKET = None
+
+
+def native_udp_address(protocol_cfg):
+    """(host, port) of the entertainment UDP socket of a native light.
+
+    The port is protocol_cfg["udp_port"], 2100 without it. "ip" may carry the
+    HTTP port of the light ("host:81"); that port is not used here.
+    """
+    return protocol_cfg["ip"].split(":")[0], int(protocol_cfg.get("udp_port", NATIVE_UDP_PORT))
 
 
 def _udp_socket():

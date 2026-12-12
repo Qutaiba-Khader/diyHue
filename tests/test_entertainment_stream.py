@@ -294,6 +294,23 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.udp.sendto.call_count, 2)
         self.assertEqual(native.state["mode"], "homeautomation")
 
+    def test_native_light_with_its_own_udp_port(self):
+        # two devices on one host: each has its own HTTP port and its own UDP port
+        self.add_light("native_multi", {"ip": "192.0.2.9:81", "light_nr": 1, "udp_port": 2101}, model="LCT015")
+        self.add_light("native_multi", {"ip": "192.0.2.9:82", "light_nr": 1, "udp_port": "2102"}, model="LCT015")
+        channel = len(self.group.getV2Api()["channels"]) - 2
+        self.run_worker(v2_frame([(channel, 65535, 0, 0), (channel + 1, 0, 0, 65535)]))
+        self.assertEqual([c.args for c in self.udp.sendto.call_args_list],
+                         [(bytes([0, 255, 0, 0]), ("192.0.2.9", 2101)),
+                          (bytes([0, 0, 0, 255]), ("192.0.2.9", 2102))])
+
+    def test_native_http_port_is_not_the_udp_port(self):
+        self.add_light("native_multi", {"ip": "192.0.2.9:81", "light_nr": 1}, model="LCT015")
+        channel = len(self.group.getV2Api()["channels"]) - 1
+        self.run_worker(v2_frame([(channel, 65535, 0, 0)]))
+        self.assertEqual(self.udp.sendto.call_args_list[0].args,
+                         (bytes([0, 255, 0, 0]), ("192.0.2.9", 2100)))
+
     def test_wled_light_state_is_updated(self):
         self.run_worker(v2_frame([(0, 65535, 0, 0), (1, 0, 0, 0), (2, 0, 0, 0)]))
         # stop preference "unchanged": the last frame stays in the light state
