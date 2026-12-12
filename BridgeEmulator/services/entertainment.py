@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from functions.colors import convert_rgb_xy, convert_xy
 from functions.entertainment import apply_stop_preference, snapshot_lights
 from HueObjects import StreamEvent
+from lights.protocols import hue as hue_protocol
 from services import entertainment_stream
 import paho.mqtt.publish as publish
 import time
@@ -186,7 +187,7 @@ def findGradientStrip(group):
     return "not found"
 
 def get_hue_entertainment_group(light, groupname):
-    group = requests.get("http://" + light.protocol_cfg["ip"] + "/api/" + light.protocol_cfg["hueUser"] + "/groups/", timeout=3)
+    group = hue_protocol.bridge_request("get", light.protocol_cfg["ip"], "/api/" + light.protocol_cfg["hueUser"] + "/groups/")
     #logging.debug("Returned Groups: " + group.text)
     groups = json.loads(group.text)
     out = -1
@@ -744,13 +745,15 @@ class HueConnection(object):
     def __init__(self, ip):
         self._ip = ip
 
+    def _groupPath(self):
+        return "/api/" + bridgeConfig["config"]["hue"]["hueUser"] + "/groups/" + str(self._entGroup)
+
     def connect(self, hueGroup, *lights):
         self._entGroup = hueGroup
         self._hueLights = lights
         self.disconnect()
 
-        url = "HTTP://" + str(self._ip) + "/api/" + bridgeConfig["config"]["hue"]["hueUser"] + "/groups/" + str(self._entGroup)
-        r = requests.put(url, json={"stream":{"active":True}})
+        r = hue_protocol.bridge_request("put", self._ip, self._groupPath(), json={"stream":{"active":True}})
         logging.debug("Outgoing connection to hue Bridge returned: " + r.text)
         try:
             _opensslCmd = [_OPENSSL_BIN, 's_client', '-quiet', '-cipher', 'PSK-AES128-GCM-SHA256:@SECLEVEL=0', '-dtls1_2', '-psk', bridgeConfig["config"]["hue"]["hueKey"], '-psk_identity', bridgeConfig["config"]["hue"]["hueUser"], '-connect', self._ip + ':2100']
@@ -779,10 +782,9 @@ class HueConnection(object):
 
     def disconnect(self):
         try:
-            url = "HTTP://" + str(self._ip) + "/api/" + bridgeConfig["config"]["hue"]["hueUser"] + "/groups/" + str(self._entGroup)
             if self._connected:
                 self._connection.kill()
-            requests.put(url, json={"stream": {"active": False}}, timeout=3)
+            hue_protocol.bridge_request("put", self._ip, self._groupPath(), json={"stream": {"active": False}})
             self._connected = False
         except:
             pass
