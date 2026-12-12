@@ -628,9 +628,28 @@ def pull_from_tv_once():
             time.sleep(10)
 
 
-TV_SPEC = {"spec": None, "version": None, "at": None}   # "at": time.monotonic() of the TV app's last good answer
+TV_SPEC = {"spec": None, "version": None, "at": None, "key": None}   # "at": time.monotonic() of the TV app's last good answer
 TV_SPEC_HOLD_S = 6.0   # the TV app's spec is dropped this long after its last good answer
 TV_SPEC_URL = "http://%s:8099/api/colour-pipeline" % TV_IP
+
+
+def _volatile(key):
+    """A spec field that only says how old / when something was read: it moves on every poll and changes no colour."""
+    k = str(key).lower()
+    return k.endswith(("agems", "ages", "timestamp", "readat", "updatedat")) or k in ("age", "at", "time", "sweeps")
+
+
+def spec_key(s):
+    """What makes two answers of the TV app the same spec: the version and the content without the volatile fields
+    (tvPictureAgeMs, any age / time field inside). 2026-12-13: the TV app added tvPictureAgeMs, which moves on every
+    poll, and the whole answer was compared: every 2 s counted as a new spec."""
+    def strip(v):
+        if isinstance(v, dict):
+            return {k: strip(x) for k, x in v.items() if not _volatile(k)}
+        if isinstance(v, list):
+            return [strip(x) for x in v]
+        return v
+    return json.dumps(strip(s), sort_keys=True, separators=(",", ":"))
 
 
 def tv_spec_fetch():
@@ -648,13 +667,16 @@ def tv_spec_poll(fetch=tv_spec_fetch, now=None):
             return False
         # 2026-12-12: compared by content. The TV app's version starts again after its restart, so the same
         # number can carry another spec (e.g. HDR now) - by the number alone it was never taken.
-        if s != TV_SPEC["spec"]:
+        # 2026-12-13: by the content without its volatile fields (spec_key).
+        key = spec_key(s)
+        if key != TV_SPEC["key"]:
             import tv_colour
             for d, b in ((False, False), (False, True), (True, False)):   # every stage once: a bad spec is refused here
                 t = json.loads(json.dumps(s)); t["hdrDecode"]["on"], t["hdrBoost"]["on"] = d, b
                 if not all(0.0 <= v <= 255.0 for v in tv_colour.apply((200.0, 100.0, 50.0), t)):
                     raise ValueError("spec gives no number")
-            TV_SPEC["spec"], TV_SPEC["version"] = s, s.get("version")
+            TV_SPEC["spec"], TV_SPEC["version"], TV_SPEC["key"] = s, s.get("version"), key
+            TV_SPEC["taken"] = TV_SPEC.get("taken", 0) + 1   # how many different specs were taken since the start
         TV_SPEC["at"] = time.monotonic() if now is None else now
         return True
     except Exception:
@@ -979,6 +1001,7 @@ def make_box_handler(box, strips, token):
             st["tvtype"] = tv_content_type()      # None: nothing fresh from the TV app
             st["tvgate"] = tv_type_gate()         # the tile that decides now (differs from tvtype when "unknown")
             st["tvAnswering"] = tv_spec() is not None
+            st["tvspecTaken"] = TV_SPEC.get("taken", 0)   # different specs taken since the start (not one per poll)
             st["uptimeS"] = round(time.monotonic() - STARTED_AT, 1)   # diyHue keeps its last spec only while this is small
             st["philipsBri"] = philips_bri_factor()
             st["boardPct"] = BOARD_BRI["pct"]

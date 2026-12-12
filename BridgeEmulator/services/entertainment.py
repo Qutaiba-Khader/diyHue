@@ -355,23 +355,36 @@ class _HueRestWorker:
     frame loop only leaves the light's newest state here (put: one pending value per light, the newest wins, never
     waits) and this thread sends it: at most one request per light every MIN_GAP_S, short timeouts, unchanged
     values skipped, and a bridge that does not answer is left alone for BACKOFF_S."""
-    MIN_GAP_S, BACKOFF_S, TIMEOUT, TICK_S = 0.22, 5.0, (0.5, 1.0), 0.02
+    MIN_GAP_S, BACKOFF_S, TIMEOUT, TICK_S, JOIN_S = 0.22, 5.0, (0.5, 1.0), 0.02, 2.0
 
     def __init__(self):
         self._pending, self._sent, self._tried_at, self._down_until = {}, {}, {}, {}
+        self._lock = _threading.Lock()
         self._stopped, self._thread = False, None
         self.requests = 0
 
     def put(self, light):
-        """Frame loop: the light's state of this frame. Never blocks."""
+        """Frame loop: the light's state of this frame. Never waits (the lock is only held for a dict operation)."""
         state = light.state
-        self._pending[light.id_v1] = (light, bool(state.get("on")), state.get("bri"), list(state.get("xy") or []))
-        if self._thread is None and not self._stopped:
-            self._thread = _threading.Thread(target=self._loop, daemon=True)
-            self._thread.start()
+        value = (light, bool(state.get("on")), state.get("bri"), list(state.get("xy") or []))
+        with self._lock:
+            if self._stopped:
+                return
+            self._pending[light.id_v1] = value
+            if self._thread is None:
+                self._thread = _threading.Thread(target=self._loop, daemon=True)
+                self._thread.start()
 
     def stop(self):
-        self._stopped = True
+        """The stream ended. Nothing waits any more, and the thread is given JOIN_S to finish a request that is on
+        its way: without that, a late answer landed after the after-stream preference ("off") and turned the light
+        on again in the stream's colour. Call before the preference is applied."""
+        with self._lock:
+            self._stopped = True
+            self._pending.clear()
+            thread = self._thread
+        if thread is not None and thread is not _threading.current_thread() and hasattr(thread, "join"):
+            thread.join(self.JOIN_S)
 
     def _loop(self):
         while not self._stopped:
@@ -381,25 +394,34 @@ class _HueRestWorker:
                 logging.debug("hue rest worker: %s", e)
             time.sleep(self.TICK_S)
 
+    def _take(self, key, now):
+        """The light's waiting value when it is due, taken and removed in one step (a newer value written by the
+        frame loop meanwhile stays for the next round), else None."""
+        with self._lock:
+            item = self._pending.get(key)
+            if item is None or self._stopped or now - self._tried_at.get(key, -1e9) < self.MIN_GAP_S \
+                    or now < self._down_until.get(item[0].protocol_cfg.get("ip"), 0.0):
+                return None
+            del self._pending[key]
+            return item
+
     def step(self, now):
         """Send what is due. -> the number of requests made."""
         made = 0
         for key in list(self._pending):
-            if self._stopped:
-                break
-            if now - self._tried_at.get(key, -1e9) < self.MIN_GAP_S:
+            item = self._take(key, now)
+            if item is None:
                 continue
-            light, on, bri, xy = self._pending[key]
+            light, on, bri, xy = item
             ip = light.protocol_cfg.get("ip")
-            if now < self._down_until.get(ip, 0.0):
-                continue
-            self._pending.pop(key, None)
             body = {"on": False} if not on else {"on": True, "bri": max(1, min(254, int(bri or 1))), "xy": xy}
             if not on or len(xy) != 2:
                 body.pop("xy", None)
             if body == self._sent.get(key):
                 continue
             self._tried_at[key] = now
+            if self._stopped:   # the stream ended since the value was taken: no request after the stop
+                break
             try:
                 made += 1
                 self.requests += 1

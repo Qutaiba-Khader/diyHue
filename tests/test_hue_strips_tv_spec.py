@@ -36,7 +36,7 @@ class FakeTvApp:
 
 class TvSpecTests(unittest.TestCase):
     def setUp(self):
-        hs.TV_SPEC.update(spec=None, version=None, at=None)
+        hs.TV_SPEC.update(spec=None, version=None, at=None, key=None, taken=0)
         hs.BOX.params = hs.default_params()
         self.tv = FakeTvApp()
 
@@ -71,6 +71,24 @@ class TvSpecTests(unittest.TestCase):
         self.assertTrue(hs.tv_spec_poll(self.tv, now=131.0))
         self.assertEqual(hs.tv_content_type(131.5), "sdr")
 
+    def test_age_fields_that_move_on_every_poll_are_not_a_new_spec(self):
+        first = dict(spec(), tvPictureAgeMs=100, tvPicture={"brightness": 25, "ageMs": 5, "applied": {"r": 1}})
+        self.tv.answer = first
+        hs.tv_spec_poll(self.tv, now=100.0)
+        for i in range(1, 6):                                      # the same spec, only the ages move
+            self.tv.answer = dict(spec(), tvPictureAgeMs=100 + 500 * i,
+                                  tvPicture={"brightness": 25, "ageMs": 5 + i, "applied": {"r": 1}})
+            self.assertTrue(hs.tv_spec_poll(self.tv, now=100.0 + 2 * i))
+        self.assertEqual(hs.TV_SPEC["taken"], 1)                   # was: one "new spec" per poll
+        self.assertIs(hs.TV_SPEC["spec"], first)
+        self.assertEqual(hs.tv_content_type(110.5), "sdr")         # and it stays fresh
+        self.tv.answer = dict(spec(), tvPictureAgeMs=1, tvPicture={"brightness": 26, "ageMs": 1, "applied": {"r": 1}})
+        hs.tv_spec_poll(self.tv, now=112.0)                        # a real change (TV brightness) is taken
+        self.assertEqual(hs.TV_SPEC["taken"], 2)
+        self.tv.answer = spec("hdr", "hdr10")                      # same version number, other content: taken (R5)
+        hs.tv_spec_poll(self.tv, now=114.0)
+        self.assertEqual((hs.TV_SPEC["taken"], hs.tv_content_type(114.0)), (3, "hdr10"))
+
     def test_broken_or_foreign_answers_are_not_good_answers(self):
         self.tv.answer = spec()
         hs.tv_spec_poll(self.tv, now=100.0)
@@ -93,7 +111,7 @@ class TvSpecTests(unittest.TestCase):
 
 class ContentTypeTests(unittest.TestCase):
     def setUp(self):
-        hs.TV_SPEC.update(spec=None, version=None, at=None)
+        hs.TV_SPEC.update(spec=None, version=None, at=None, key=None, taken=0)
         hs.BOX.params = hs.default_params()
 
     def take(self, mode, hdr_type):

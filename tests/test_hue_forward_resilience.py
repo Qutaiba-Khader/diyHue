@@ -271,7 +271,7 @@ class RestWorkerTests(unittest.TestCase):
 
     def worker(self):
         w = entertainment._HueRestWorker()
-        w._thread = object()          # no thread: the test drives step() with its own clock
+        w._thread = SimpleNamespace()  # no thread: the test drives step() with its own clock
         return w
 
     def test_newest_value_wins_and_the_rate_is_limited(self):
@@ -315,6 +315,60 @@ class RestWorkerTests(unittest.TestCase):
                 w.step(20.0 + i / 60.0)
             self.assertLess(time.monotonic() - t0, 0.5)
         self.assertEqual(len(calls), 1)              # one try, then 5 s of quiet
+
+    def test_stop_waits_for_a_request_on_its_way_and_nothing_is_sent_after_it(self):
+        w, light, events = entertainment._HueRestWorker(), self.light(), []
+
+        def slow(*a, **k):
+            events.append("put starts")
+            time.sleep(0.3)
+            events.append("put done")
+
+        with patch.object(entertainment.hue_protocol, "bridge_request", slow):
+            w.put(light)
+            end = time.monotonic() + 2
+            while not events and time.monotonic() < end:
+                time.sleep(0.005)
+            light.state["bri"] = 200
+            w.put(light)                                 # a newer value waits behind the request on its way
+            w.stop()                                     # the stream ends here
+            events.append("stopped")                     # ... the after-stream preference would be applied now
+            w.put(light)                                 # nothing is taken after the stop
+            time.sleep(0.4)
+        self.assertEqual(events, ["put starts", "put done", "stopped"])
+        self.assertEqual(w._pending, {})
+        self.assertFalse(w._thread.is_alive())
+
+    def test_stop_between_taking_a_value_and_sending_it_sends_nothing(self):
+        w, light, calls = self.worker(), self.light(), []
+        real_take = w._take
+
+        def take_then_stop(key, now):
+            item = real_take(key, now)
+            w._stopped = True                            # the stream ends right after the value was taken
+            return item
+
+        w._take = take_then_stop
+        with patch.object(entertainment.hue_protocol, "bridge_request", lambda *a, **k: calls.append(1)):
+            w.put(light)
+            w.step(1.0)
+        self.assertEqual(calls, [])
+
+    def test_value_written_while_the_old_one_is_sent_is_not_lost(self):
+        w, light, calls = self.worker(), self.light(), []
+
+        def request(*a, **k):
+            calls.append(k["json"]["bri"])
+            if len(calls) == 1:                          # the frame loop writes a newer value during the request
+                light.state["bri"] = 222
+                w.put(light)
+
+        with patch.object(entertainment.hue_protocol, "bridge_request", request):
+            w.put(light)
+            w.step(1.0)
+            self.assertEqual(w._pending["9"][2], 222)    # still waiting, not removed with the old one
+            w.step(2.0)
+        self.assertEqual(calls, [100, 222])
 
     def test_put_starts_one_thread_that_sends_and_stops(self):
         w, light, calls = entertainment._HueRestWorker(), self.light(), []
