@@ -18,6 +18,7 @@ from lights.protocols import hue as hue_protocol
 from services import entertainment_stream
 import paho.mqtt.publish as publish
 import time
+import threading as _threading
 logging = logManager.logger.get_logger(__name__)
 
 # macOS ships LibreSSL which lacks PSK support. Use Homebrew's OpenSSL if available.
@@ -208,8 +209,12 @@ def _find_v2_area(v2, hue_group, name):
             or next((a for a in areas if a.get("metadata", {}).get("name") == name), None))
 
 
-def plan_hue_forward(group):
+def plan_hue_forward(group, relayout=True, log=None):
     """Re-read the real Hue bridge for a new stream of this area.
+
+    relayout=False (a retry while the stream runs, _LateHueForward): only finds
+    the real area; models and channels of the mirrored lights stay as they are,
+    because the client already streams to the channels it was given.
 
     Mirrored lights (protocol hue) get the model the real bridge reports now,
     and a light with several channels in the real area gets the same channels
@@ -221,9 +226,10 @@ def plan_hue_forward(group):
     if not mirrors or not bridge.get("ip") or not bridge.get("hueUser"):
         return None
     ip, user = bridge["ip"], bridge["hueUser"]
+    log = log or logging.info
     try:
         v2 = hue_protocol.read_v2(ip, user)
-        if hue_protocol.refresh_mirrors(mirrors, ip, user, v2):
+        if relayout and hue_protocol.refresh_mirrors(mirrors, ip, user, v2):
             configManager.bridgeConfig.mark_dirty("lights")
             for light in mirrors:
                 light.genStreamEvent(light.getV2Api())
@@ -231,16 +237,16 @@ def plan_hue_forward(group):
         if not isinstance(real_groups, dict):  # an error list, e.g. unknown user
             raise ValueError(real_groups)
     except Exception as e:
-        logging.info("hue forward: off, real bridge %s cannot be read: %s", ip, e)
+        log("hue forward: off, real bridge %s cannot be read: %s", ip, e)
         return None
     ids = {str(light.protocol_cfg["id"]) for light in mirrors}
     hue_group = next((gid for gid, grp in real_groups.items() if isinstance(grp, dict) and grp.get("name") == group.name
                       and grp.get("type") == "Entertainment" and ids & set(grp.get("lights", []))), None)
     if hue_group is None:
-        logging.info("hue forward: off, the real bridge has no entertainment area named %s with these lights", group.name)
+        log("hue forward: off, the real bridge has no entertainment area named %s with these lights", group.name)
         return None
     area = _find_v2_area(v2, hue_group, group.name)
-    if area is not None:
+    if area is not None and relayout:
         positions = hue_protocol.area_layout(area, v2["ent2light"])[1]
         changed = False
         for light in mirrors:
@@ -278,6 +284,70 @@ def _raw_tap(now, colorspace, entries, v2_channels):
         os.replace(tmp, "/run/diyhue-lastframe.json")
     except Exception:
         pass
+
+class _LateHueForward:
+    """local patch 2026-12-13: the real bridge could not be read when the stream started (off, rebooting, no
+    network), so there is no relay yet. The mirrored lights used to fall to the REST path: blocking requests
+    (3 s timeout, https then http) inside the frame loop for the whole stream, so every other light stuttered,
+    and nothing ever tried the bridge again. Now the frame loop calls poll() on every frame: it never blocks,
+    tries the bridge again in its own thread (every 5 s, every 30 s after a minute) and hands over the relay
+    once the bridge's area was found. The relay then keeps itself connected (HueConnection.send)."""
+    FAST_S, SLOW_S, FAST_TRIES = 5.0, 30.0, 12
+
+    def __init__(self, group, session, src_pos, chan_pos, chan_colours):
+        self._group, self._session = group, session
+        self._srcPos, self._chanPos, self._chanColours = src_pos, chan_pos, chan_colours
+        self._lock = _threading.Lock()
+        self._busy, self._stopped, self._ready = False, False, None
+        self._retry_at, self._tries = time.monotonic(), 0
+
+    def poll(self, now=None):
+        """-> (relay, real group id, real light ids) once, when the bridge was found; else None. Never blocks."""
+        if self._ready is not None:
+            ready, self._ready = self._ready, None
+            return ready
+        now = time.monotonic() if now is None else now
+        wait = self.FAST_S if self._tries < self.FAST_TRIES else self.SLOW_S
+        if self._busy or self._stopped or now - self._retry_at < wait:
+            return None
+        self._busy, self._retry_at, self._tries = True, now, self._tries + 1
+        try:
+            _threading.Thread(target=self._run, daemon=True).start()
+        except Exception:
+            self._busy = False
+        return None
+
+    def stop(self):
+        """The stream ended: no new relay after this."""
+        with self._lock:
+            self._stopped = True
+
+    def _run(self):
+        try:
+            plan = plan_hue_forward(self._group, relayout=False, log=logging.debug)
+            if plan is None:
+                return
+            lights = {light_id: [] for light_id in plan["lights"]}
+            h = HueConnection(plan["ip"])
+            h._srcPos, h._v2, h._areaName = self._srcPos, plan["v2"], self._group.name
+            h._chanPos, h._chanColours = self._chanPos, self._chanColours
+            with self._lock:   # either the stream's end sees this relay (and closes it), or it is never opened
+                if self._stopped:
+                    return
+                self._session["hue"] = h
+                self._group.stream["_hue"] = h
+            logging.info("hue forward to %s: the bridge answers now, connecting", plan["ip"])
+            h.connect(plan["group"], lights)
+            if h._stop:   # the stream ended while connecting: leave nothing behind
+                h.disconnect()
+                h.kill()
+                return
+            self._ready = (h, plan["group"], lights)
+        except Exception as e:
+            logging.info("hue forward: retry failed: %s", e)
+        finally:
+            self._busy = False
+
 
 def finish_entertainment(group, proc, hue_connection, snapshots):
     """Release this worker's stream, then apply the area's saved preference."""
@@ -430,9 +500,11 @@ def _entertainmentService(group, user, session):
     hueGroup = hue_plan["group"] if hue_plan else -1
     hueGroupLights = {light_id: [] for light_id in hue_plan["lights"]} if hue_plan else {}
     hueLightPos = {}
+    hueMirrors = 0   # lights mirrored from a real bridge in this area
     for light in group.lights:
         lights_v1[int(light().id_v1)] = light()
-        if light().protocol == "hue" and int(light().protocol_cfg["id"]) in hueGroupLights:
+        if light().protocol == "hue" and light().protocol_cfg.get("id") is not None:
+            hueMirrors += 1
             try:  # where the client sampled this light (x = left/right, z = up/down)
                 _loc = group.locations[light()][0]
                 hueLightPos[int(light().protocol_cfg["id"])] = (float(_loc["x"]), float(_loc["z"]))
@@ -463,6 +535,8 @@ def _entertainmentService(group, user, session):
                 pass
     logging.debug(lights_v1)
     logging.debug(lights_v2)
+    h = None
+    hueLate = None
     if hueGroup != -1:  # If we have found a hue Brige containing a suitable entertainment group for at least one Lamp, we connect to it
         h = HueConnection(hue_plan["ip"])
         h._srcPos, h._v2, h._areaName = hueLightPos, hue_plan["v2"], group.name
@@ -470,8 +544,14 @@ def _entertainmentService(group, user, session):
         h.connect(hueGroup, hueGroupLights)
         bridgeConfig["groups"][group.id_v1].stream["_hue"] = h  # store for shutdown cleanup
         session["hue"] = h
+        # local patch 2026-12-13: a failed connection no longer empties the list. That sent the mirrored lights to
+        # the REST path (blocking requests inside the frame loop, every other light stuttered for the whole stream)
+        # and nothing connected again. They stay with the relay; send() reconnects in its own thread every 5 s.
         if h._connected == False:
-            hueGroupLights = {} # on a failed connection, empty the list
+            logging.info("hue forward to %s: not connected at the stream start, trying again every 5 s", hue_plan["ip"])
+    elif hueMirrors and (bridgeConfig["config"].get("hue") or {}).get("ip") and (bridgeConfig["config"].get("hue") or {}).get("hueUser"):
+        hueLate = _LateHueForward(group, session, hueLightPos, hueChanPos, hueChanColours)
+        logging.info("hue forward: the real bridge is not ready, trying again every 5 s; its lights wait (no REST while streaming)")
 
     # Frame boundaries come from every message itself (HueStream magic and
     # length), not from a channel count fixed at the start: a client that
@@ -618,6 +698,10 @@ def _entertainmentService(group, user, session):
                         fine = [c1 / 257.0, c2 / 257.0, c3 / 257.0] if colorspace == entertainment_stream.COLORSPACE_RGB else [r, g, b]
                         hueGroupLights[int(light.protocol_cfg["id"])] = fine
                         hueChanColours[(int(light.protocol_cfg["id"]), light_nr)] = fine
+                    elif proto == "hue":
+                        # local patch 2026-12-13: a mirrored light is never sent over REST while streaming (a
+                        # blocking request per frame). Not in the real area (yet): this frame's colour is dropped.
+                        pass
                     elif light not in non_UDP_lights:
                         non_UDP_lights.append(light)
 
@@ -640,8 +724,14 @@ def _entertainmentService(group, user, session):
                     if bridgeConfig["config"]["mqtt"]["mqttUser"] != "" and bridgeConfig["config"]["mqtt"]["mqttPassword"] != "":
                         auth = {'username': bridgeConfig["config"]["mqtt"]["mqttUser"], 'password': bridgeConfig["config"]["mqtt"]["mqttPassword"]}
                     publish.multiple(mqttLights, hostname=bridgeConfig["config"]["mqtt"]["mqttServer"], port=bridgeConfig["config"]["mqtt"]["mqttPort"], auth=auth)
-                if hueGroupLights:
-                    h.send(hueGroupLights, hueGroup)
+                if h is not None:
+                    if hueGroupLights:
+                        h.send(hueGroupLights, hueGroup)
+                elif hueLate is not None:
+                    _late = hueLate.poll(t_read)
+                    if _late is not None:   # the real bridge answered: its lights go to the relay from the next frame
+                        h, hueGroup, hueGroupLights = _late
+                        hueLate = None
                 if non_UDP_lights:
                     non_UDP_update_counter %= len(non_UDP_lights)
                     updateNonUdpLight(non_UDP_lights[non_UDP_update_counter])
@@ -664,6 +754,8 @@ def _entertainmentService(group, user, session):
     except Exception as e:
         logging.error("Entertainment Service error, stopping server and clearing state: %s", e, exc_info=True)
     finally:
+        if hueLate is not None:
+            hueLate.stop()
         for sender in wled_senders.values():
             sender.close()
         final = stats.snapshot()
@@ -853,18 +945,17 @@ class YeelightConnection(object):
 # from the hue-strips page (http://<pi>:8098, GET /box): gamma -> saturation -> brightness (x live) -> ceiling.
 # Off on that page = colours pass as the box sent them.
 class _BoxColours:
+    SPEC_GRACE_S = 10.0   # how long the last TV formula is kept while hue-strips has no answer from the TV app
+
     def __init__(self):
-        self.on, self.lut, self.sat, self.k, self.cap, self._t = False, None, 1.0, 1.0, 255.0, 0.0
-        self.black, self.hues, self._adj = 0, None, None
-        self.spec, self._busy = None, False
-        try:  # the very same maths as the strips (hue_strips.adjust_point), so both look alike
-            import sys as _sys
-            if "/opt/hue-strips" not in _sys.path:
-                _sys.path.append("/opt/hue-strips")
-            from hue_strips import adjust_point as _ap
-            self._adj = _ap
-        except Exception as e:
-            logging.info("box colours: hue_strips not importable (%s), using the simple copy", e)
+        self.on, self._t = False, 0.0
+        self.spec, self.bri, self._busy, self._spec_at = None, None, False, 0.0
+        # local patch 2026-12-13: `from hue_strips import adjust_point` removed with apply() (no caller since the
+        # TV app's own processing replaced the formula values); importing hue_strips also opened two UDP sockets
+        # inside diyHue. Only the folder is needed, for tv_colour (apply_f).
+        import sys as _sys
+        if "/opt/hue-strips" not in _sys.path:
+            _sys.path.append("/opt/hue-strips")
     def refresh(self):
         """local patch 2026-12-12: once a second, in its own thread. It was an HTTP request inside the frame loop
         (12-33 ms every second, up to 1 s with a slow hue-strips); the frame path only reads the last answer."""
@@ -881,24 +972,29 @@ class _BoxColours:
         try:
             tok = open("/opt/hue-strips/box-token").read().strip()
             d = requests.get("http://127.0.0.1:8098/box", headers={"X-Box-Token": tok}, timeout=0.5).json()
-            p = d["params"]; st = p[p["active"]]
-            g = st["gamma"] / 100.0
-            self.lut = None if st["gamma"] == 100 else [int(255.0 * (v / 255.0) ** g + 0.5) for v in range(256)]
-            self.sat = st["sat"] / 100.0
-            self.k = st["bri"] / 100.0 * float(d.get("status", {}).get("live", 100)) / 100.0
-            self.cap = st["cap"] * 255.0 / 100.0
-            self.black = int(st.get("black", 0))
-            hv = [st.get(k, 100) for k in ("r", "o", "y", "g", "c", "b", "m")]
-            self.hues = None if all(v == 100 for v in hv) else hv
-            self.spec = d.get("tvspec")   # 2026-12-12: the TV app's own colour processing (via hue-strips)
-            self.bri = d.get("philipsBri")   # 2026-12-12: the boards' brightness factor for the Philips lights, or None
-            self.on = self.spec is not None   # owner 2026-12-12: hue-strips sends the spec only while the playing type's tile is lit
+            self.take(d, now)
             self._ok = now
         except Exception:
             if now - getattr(self, "_ok", 0.0) > 5.0:   # one slow answer keeps the last state; hue-strips gone 5 s: off
-                self.on, self.bri = False, None
+                self.on, self.spec, self.bri = False, None, None
         finally:
             self._busy = False
+    def take(self, d, now):
+        """One GET /box answer. hue-strips sends the spec (the TV app's own colour processing) only while the
+        playing type's tile is lit (owner 2026-12-12).
+        local patch 2026-12-13: no spec AND no type = hue-strips has nothing from the TV app (it just restarted, or
+        the TV app is quiet): the last spec is kept for SPEC_GRACE_S, so a hue-strips restart during a stream no
+        longer flashes the Philips lights to the raw colours for ~3 s. No spec WITH a type = that type's tile is
+        off: off at once, as before. (hue-strips itself drops a TV app that stopped answering after 6 s.)"""
+        spec = d.get("tvspec")
+        if spec is not None:
+            self.spec, self.on, self._spec_at = spec, True, now
+        elif d.get("tvtype") is None and self.spec is not None and now - self._spec_at <= self.SPEC_GRACE_S:
+            pass
+        else:
+            self.spec, self.on = None, False
+        self.bri = d.get("philipsBri")   # 2026-12-12: the boards' brightness factor for the Philips lights, or None
+
     def apply_f(self, r, g, b):
         """0..255 with fractions in and out: the TV app's own colour processing (tv_colour) when its tile is lit, then
         the boards' brightness (box model, hue kept at full) when the brightness tile is lit; else unchanged."""
@@ -917,22 +1013,6 @@ class _BoxColours:
             if m > 255.0:
                 r, g, b = r * 255.0 / m, g * 255.0 / m, b * 255.0 / m
         return r, g, b
-    def apply(self, r, g, b):
-        if not self.on:
-            return r, g, b
-        if self._adj is not None:
-            return self._adj(r, g, b, self.lut, self.sat, self.k, self.cap, self.black, self.hues)
-        if self.lut is not None:
-            r, g, b = self.lut[r], self.lut[g], self.lut[b]
-        m = max(r, g, b)
-        if m == 0:
-            return 0, 0, 0
-        if self.sat != 1.0:
-            r, g, b = (max(0.0, m - (m - c) * self.sat) for c in (r, g, b))
-        k = self.k
-        if m * k > self.cap:
-            k = self.cap / m
-        return tuple(min(255, int(c * k + 0.5)) for c in (r, g, b))
 
 _boxColours = _BoxColours()
 
@@ -1135,6 +1215,9 @@ class HueConnection(object):
     def send(self, lights, hueGroup):
         if self._busy:
             return   # reconnecting in its own thread (_reconnect)
+        if not self._connected:   # local patch 2026-12-13: also a session that never came up at the stream start
+            self._reconnect(hueGroup)
+            return
         if self._v2area and self._v2ch:
             _boxColours.refresh()
             self._seq = (self._seq + 1) & 0xFF

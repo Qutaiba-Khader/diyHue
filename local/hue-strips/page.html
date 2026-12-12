@@ -28,6 +28,10 @@ section.dead{border:1px solid #7a2630;background:#1f1316;opacity:.6}
 .types button{min-height:64px;border-radius:14px;border:2px solid var(--line);background:var(--card);color:inherit;font-weight:700;font-size:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer}
 .types button.lit{background:#12302a;border-color:#7fe0c8;color:#7fe0c8}
 .types button .nowmark{font-size:12px;font-weight:600;color:#f0b35a}
+.types button.deadtile{border-color:#7a2630;background:#1f1316;color:#ffd7dc;cursor:default;font-size:14px}
+.types button.deadtile .nowmark{color:#ff9aa5;font-weight:700}
+.mini.deadmini{border:1px solid #7a2630;background:#1f1316}.mini.deadmini b{color:#ff9aa5;font-size:13px}
+.pill.bad{background:#3a1519;color:#ff9aa5}
 section.hdr{background:#1d1730;border-color:#3b2a52}
 .cap{margin:0;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 h2{margin:0;font-size:20px;font-weight:700}
@@ -85,7 +89,7 @@ h2{margin:0;font-size:20px;font-weight:700}
  </div>
  <div class="grid3">
   <div class="mini"><span>Signal</span><b id="sbSig">–</b></div>
-  <div class="mini"><span>Picture level</span><b id="lvl">–</b></div>
+  <div class="mini deadmini"><span>Picture level</span><b>✖ Not used</b></div>
   <div class="mini"><span>Input</span><b id="sbIn">–</b></div>
  </div>
  <div style="display:flex;flex-direction:column;gap:6px">
@@ -97,13 +101,13 @@ h2{margin:0;font-size:20px;font-weight:700}
 <section aria-label="Switches">
  <span id="en" style="display:none"></span>
  <div style="display:flex;flex-direction:column;gap:4px"><b style="font-size:16px">📺 Follow the TV app's colours for…</b>
-  <span class="sub">Tap a type to turn it on or off. Lit = while that type plays, the Sync Box colours (our strips and the Philips lights) go through the TV app's own colour formula. Off = they go out exactly as the box sent them. The type playing now is marked ▶ — read from the TV, which knows HLG (the box calls HLG "SDR"). The TV app's formula has two modes today: SDR, and HDR for every HDR type.</span></div>
+  <span class="sub">Tap a type to turn it on or off. Lit = while that type plays, the Sync Box colours (our strips and the Philips lights) go through the TV app's own colour formula. Off = they go out exactly as the box sent them. The type playing now is marked ▶ — read from the TV, which knows HLG (the box calls HLG "SDR"). If the TV app stops answering for 6 s, nothing is marked and the colours go out as sent. The TV app's formula has two modes today: SDR, and HDR for every HDR type.</span></div>
  <div class="types" role="group" aria-label="Content types">
   <button type="button" data-ty="sdr">SDR</button>
   <button type="button" data-ty="hdr10">HDR10</button>
   <button type="button" data-ty="hlg">HLG</button>
   <button type="button" data-ty="hdr10plus">HDR10+</button>
-  <button type="button" data-ty="dv">Dolby Vision</button>
+  <button type="button" class="deadtile" id="dvTile" disabled aria-disabled="true">Dolby Vision<span class="nowmark">✖ Not used — this TV has no Dolby Vision</span></button>
  </div>
  <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px"><b style="font-size:16px">☀️ Philips lights' brightness</b>
   <span class="sub">Lit = the Philips lights follow the boards' brightness (the TV app's "Box brightness"; same formula). Off = untouched: their brightness is the Sync Box's. Our strips always take it on the boards.</span></div>
@@ -211,7 +215,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
 function sws(cs){return (cs||[]).map(c=>`<span style="background:rgb(${c[0]},${c[1]},${c[2]})"></span>`).join('')}
 function show(j){P=j;const p=j.params,s=j.syncbox||{},st=j.status||{};if(!edit)edit=p.active;
  $('en').setAttribute('aria-pressed',!!p.enabled);{const t=$('briTile'),on=!!p.briSync;t.className=on?'lit':'';t.setAttribute('aria-pressed',on);t.innerHTML='Follows the boards'+'<span class="nowmark">'+(j.boardPct!=null?'boards at '+Math.round(j.boardPct)+' %':'boards not read yet')+'</span>'}
- document.querySelectorAll('[data-ty]').forEach(b=>{const on=(p.syncTypes||{})[b.dataset.ty]!==false,now=j.tvtype===b.dataset.ty;b.className=on?'lit':'';b.setAttribute('aria-pressed',on);const l=b.dataset.l||(b.dataset.l=b.textContent.trim());b.innerHTML=l+(now?'<span class="nowmark">▶ playing now</span>':'')});$('srcTv').className=p.followBox?'':'use';$('srcBox').className=p.followBox?'use':'';$('srcTv').setAttribute('aria-pressed',!p.followBox);$('srcBox').setAttribute('aria-pressed',!!p.followBox);$('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
+ document.querySelectorAll('[data-ty]').forEach(b=>{const on=(p.syncTypes||{})[b.dataset.ty]!==false,now=j.tvtype===b.dataset.ty,gate=!now&&j.tvtype==='unknown'&&j.tvgate===b.dataset.ty;b.className=on?'lit':'';b.setAttribute('aria-pressed',on);const l=b.dataset.l||(b.dataset.l=b.textContent.trim());b.innerHTML=l+(now?'<span class="nowmark">▶ playing now</span>':gate?'<span class="nowmark">▶ type unknown · this tile decides</span>':'')});$('srcTv').className=p.followBox?'':'use';$('srcBox').className=p.followBox?'use':'';$('srcTv').setAttribute('aria-pressed',!p.followBox);$('srcBox').setAttribute('aria-pressed',!!p.followBox);$('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
  document.querySelectorAll('[data-edit]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.edit===edit);b.className=b.dataset.edit===p.active?'use':''});
  $('useBtn').hidden=edit===p.active;$('useBtn').textContent='Use '+edit.toUpperCase()+' now';
  const E=edit.toUpperCase();$('wholeT').textContent=E+' · whole picture';$('hueT').textContent=E+' · each colour';
@@ -220,10 +224,11 @@ function show(j){P=j;const p=j.params,s=j.syncbox||{},st=j.status||{};if(!edit)e
  const T=j.tvspec,tvOn=!!T,hs=tvOn?(T.hdrDecode&&T.hdrDecode.on?'HDR decode':T.hdrBoost&&T.hdrBoost.on?'HDR boost':''):'';
  $('now').className=hs?'hdr':'';
  $('nowSet').textContent=!tvOn?'Off':(hs||'SDR')+' · TV formula';
- $('nowWhy').textContent=(j.tvtype?'playing: '+({sdr:'SDR',hdr10:'HDR10',hlg:'HLG',hdr10plus:'HDR10+',dv:'Dolby Vision'}[j.tvtype]||j.tvtype)+' · ':'')+(T?'TV formula':'as sent');
+ const dead=!j.tvtype;
+ $('nowWhy').textContent=dead?'TV app not answering · as sent':'playing: '+({sdr:'SDR',hdr10:'HDR10',hlg:'HLG',hdr10plus:'HDR10+',dv:'Dolby Vision',unknown:'type unknown'}[j.tvtype]||j.tvtype)+' · '+(T?'TV formula':'as sent');
+ $('nowWhy').className='pill'+(dead?' bad':' on');
  const c=s.content||{},fmt=(c.format||'').toUpperCase();
  $('sbSig').textContent=c.width?(fmt||'–'):'nothing';$('sbIn').textContent=s.inputName||s.input||'–';
- $('lvl').textContent=(st.live??100)+' %';
  const L=st.light||{};$('lbBox').textContent=L.box!=null?L.box+' %':'–';$('lbSet').textContent=(L.set??'–')+' %';$('lbPic').textContent=(L.picture??'–')+' %';$('lbOut').textContent=(L.pct??'–')+' %';
  $('lb').setAttribute('aria-pressed',p.lightBri!==false);$('minV').textContent=(p.minLevel??10)+' %';
  const on=!!s.syncActive;$('syncPill').className='pill'+(on?' on':'');$('syncTxt').textContent=s.ok===false?'Box not answering':(on?'Sync on':'Sync off');

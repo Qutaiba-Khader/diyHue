@@ -340,17 +340,8 @@ class Box:
         if us > self.cost_max_us:
             self.cost_max_us = us
         return out
-        t0 = time.perf_counter_ns()
-        with self.lock:
-            k = self.dimmer(self._live(time.monotonic() if now is None else now))[0]
-            lut, sat, cap, black, hues = self._lut, self._sat, self._cap, self._black, self._hues
-        out = [adjust_point(int(p[0] + 0.5), int(p[1] + 0.5), int(p[2] + 0.5), lut, sat, k, cap, black, hues) for p in points]
-        us = (time.perf_counter_ns() - t0) / 1000.0
-        self.frames += 1
-        self.cost_avg_us += (us - self.cost_avg_us) / min(self.frames, 200)
-        if us > self.cost_max_us:
-            self.cost_max_us = us
-        return out
+        # 2026-12-13: the old formula path that stood here (adjust_point with the page's values and the live
+        # "picture level") was unreachable since 2026-12-12 and is removed; the page marks those parts "Not used".
 
     def status(self, strips, now=None):
         now = time.monotonic() if now is None else now
@@ -636,53 +627,93 @@ def pull_from_tv_once():
             time.sleep(10)
 
 
-TV_SPEC = {"spec": None, "version": None}
+TV_SPEC = {"spec": None, "version": None, "at": None}   # "at": time.monotonic() of the TV app's last good answer
+TV_SPEC_HOLD_S = 6.0   # the TV app's spec is dropped this long after its last good answer
+TV_SPEC_URL = "http://%s:8099/api/colour-pipeline" % TV_IP
+
+
+def tv_spec_fetch():
+    with urllib.request.urlopen(TV_SPEC_URL, timeout=3) as r:
+        return json.load(r)
+
+
+def tv_spec_poll(fetch=tv_spec_fetch, now=None):
+    """One reading of the TV app's own colour processing (GET /api/colour-pipeline, small JSON). True = a good answer.
+    2026-12-13: the time of the last good answer is kept. Before, a TV app that stopped answering (closed, TV off)
+    left its last spec in use for good: yesterday's HDR decode on today's SDR, and the page said "playing now"."""
+    try:
+        s = fetch()
+        if not isinstance(s, dict) or s.get("schema") != 1:
+            return False
+        # 2026-12-12: compared by content. The TV app's version starts again after its restart, so the same
+        # number can carry another spec (e.g. HDR now) - by the number alone it was never taken.
+        if s != TV_SPEC["spec"]:
+            import tv_colour
+            for d, b in ((False, False), (False, True), (True, False)):   # every stage once: a bad spec is refused here
+                t = json.loads(json.dumps(s)); t["hdrDecode"]["on"], t["hdrBoost"]["on"] = d, b
+                if not all(0.0 <= v <= 255.0 for v in tv_colour.apply((200.0, 100.0, 50.0), t)):
+                    raise ValueError("spec gives no number")
+            TV_SPEC["spec"], TV_SPEC["version"] = s, s.get("version")
+        TV_SPEC["at"] = time.monotonic() if now is None else now
+        return True
+    except Exception:
+        return False
 
 
 def tv_spec_loop():
-    """Every 2 s: the TV app's own colour processing (GET /api/colour-pipeline, small JSON). Only a new "version" is
-    taken; the TV not answering keeps the last one."""
+    """Every 2 s: tv_spec_poll. The TV app not answering (or sending a spec that cannot be used) for TV_SPEC_HOLD_S:
+    no spec and no type (tv_spec), so the colours go out as the box sent them and the page says so."""
     while True:
-        try:
-            with urllib.request.urlopen("http://%s:8099/api/colour-pipeline" % TV_IP, timeout=3) as r:
-                s = json.load(r)
-            # 2026-12-12: compared by content. The TV app's version starts again after its restart, so the same
-            # number can carry another spec (e.g. HDR now) - by the number alone it was never taken.
-            if s.get("schema") == 1 and s != TV_SPEC["spec"]:
-                import tv_colour
-                for d, b in ((False, False), (False, True), (True, False)):   # every stage once: a bad spec is refused here
-                    t = json.loads(json.dumps(s)); t["hdrDecode"]["on"], t["hdrBoost"]["on"] = d, b
-                    if not all(0.0 <= v <= 255.0 for v in tv_colour.apply((200.0, 100.0, 50.0), t)):
-                        raise ValueError("spec gives no number")
-                TV_SPEC["spec"], TV_SPEC["version"] = s, s.get("version")
-        except Exception:
-            pass
+        tv_spec_poll()
         time.sleep(2)
 
 
-def tv_content_type():
-    """What plays now, from the TV app: its own HDR type when it reports one, else SDR / HDR10 from its HDR flag."""
-    s = TV_SPEC["spec"]
+def tv_spec(now=None):
+    """The TV app's spec while its last good answer is fresh, else None."""
+    s, at = TV_SPEC["spec"], TV_SPEC["at"]
+    if s is None or at is None:
+        return None
+    if (time.monotonic() if now is None else now) - at > TV_SPEC_HOLD_S:
+        return None
+    return s
+
+
+def tv_content_type(now=None):
+    """What plays now, as the TV app reports it: its own HDR type, or "sdr" when its HDR flag is off and it names no
+    other type. "unknown" = a type this program does not know (or HDR with no type named): shown as unknown, never
+    as HDR10 (2026-12-13). None = nothing fresh from the TV app."""
+    s = tv_spec(now)
     if s is None:
         return None
-    t = str(s.get("hdrType") or "").lower().replace("-", "").replace(" ", "")
+    t = str(s.get("hdrType") or "").lower().replace("-", "").replace(" ", "").replace("+", "plus")
     if t in SYNC_TYPES:
         return t
-    if t in ("pq", "hdr"):
+    if t == "pq":
         return "hdr10"
     if t in ("dolbyvision", "dovi"):
         return "dv"
-    return "hdr10" if s.get("mode") == "hdr" else "sdr"
+    if t in ("", "none") and s.get("mode") != "hdr":
+        return "sdr"
+    return "unknown"
 
 
-def tv_spec_now():
-    """The TV app's formula to use now, or None (= colours as the box sent them): only while the tile of the type
-    playing now is lit. The TV app's formula has two modes today (SDR, HDR); every HDR type uses its HDR one."""
-    s = TV_SPEC["spec"]
+def tv_type_gate(now=None):
+    """The tile that decides now: the playing type's own; for an unknown type the HDR10 tile while the TV app's
+    formula is in its HDR mode, else the SDR tile. None = nothing fresh from the TV app."""
+    t = tv_content_type(now)
+    if t is None or t in SYNC_TYPES:
+        return t
+    return "hdr10" if (tv_spec(now) or {}).get("mode") == "hdr" else "sdr"
+
+
+def tv_spec_now(now=None):
+    """The TV app's formula to use now, or None (= colours as the box sent them): only while the deciding tile
+    (tv_type_gate) is lit. The TV app's formula has two modes today (SDR, HDR); every HDR type uses its HDR one,
+    which the spec itself carries."""
+    s = tv_spec(now)
     if s is None:
         return None
-    t = tv_content_type()
-    if not (BOX.params.get("syncTypes") or SYNC_TYPES_DEFAULT).get(t, False):
+    if not (BOX.params.get("syncTypes") or SYNC_TYPES_DEFAULT).get(tv_type_gate(now), False):
         return None
     return s
 
@@ -944,7 +975,9 @@ def make_box_handler(box, strips, token):
             st = box.status(strips)
             st["bridge"] = {"keepalive": diyhue_keepalive()}
             st["tvspec"] = tv_spec_now()
-            st["tvtype"] = tv_content_type()
+            st["tvtype"] = tv_content_type()      # None: nothing fresh from the TV app
+            st["tvgate"] = tv_type_gate()         # the tile that decides now (differs from tvtype when "unknown")
+            st["tvAnswering"] = tv_spec() is not None
             st["philipsBri"] = philips_bri_factor()
             st["boardPct"] = BOARD_BRI["pct"]
             return st
