@@ -1,0 +1,47 @@
+# diyHue local changes on the Pi (192.168.1.172) — inventory 2026-12-12
+
+Base: upstream master 361d7a1. Fork: https://github.com/Qutaiba-Khader/diyHue (public, clone in `repo/`, remote `upstream`).
+Backup: `backup-20261212/diyhue-pi-20261212_154726.tar.gz` (code + libs + hue-strips + units), `all-local-changes.diff` (all code changes vs 361d7a1).
+
+## Useful to everyone (PR candidates)
+| # | File | Change | Why |
+|---|---|---|---|
+| G1 | flaskUI/core/views.py | `os.closerange(3, …)` before `os.execl` in restart() and remove_cert() | Issue #1193: after an update or a web "Restart", ports 80/443 stay bound and dead |
+| G2 | HueEmulator3.py | TLS handshake per connection thread (`_LazyHandshakeContext`) | One client that stalls mid-handshake blocks port 443 for everyone |
+| G3 | HueObjects/Light.py | v2 view accepts `state.gradient` stored as a plain list | A stream leaves a list there; GET /clip/v2/resource/light crashes, newer code drops the light as "corrupt". Real fix belongs where the stream writes it + in the loader |
+| G4 | services/entertainment.py | native lights: UDP port from `ip:port` (was always 2100) | Several native devices on one host; matches feature request #850 |
+| G5 | lights/protocols/hue.py + entertainment.py | HTTPS to a real Hue bridge | Hue Bridge Pro answers only HTTPS. Upstream-ready version needs http fallback / option, not blanket `verify=False` |
+| G7 | services/eventStreamer.py | keepalive from config `eventstream_keepalive` (1-60 s, default 15 = stock); 4 keeps the Hue Sync desktop app connected (likely #1084). Live 2026-12-12 16:00, off by default |
+| G8 | services/entertainment.py | forwarding to a real bridge per channel: each segment of a gradient light gets the colour the box sampled at that segment (was one colour per light). Needs the mirrored light's real gradient modelid (light 4 set to LCX002 in config). Live 2026-12-12 16:08 |
+| G9 | services/entertainment.py | forwarding to a real bridge keeps the client's 16-bit colour (v1 and v2 packets), was cut to 8 bits (`c >> 8`) then doubled; the hue-strips 8-bit adjust path is used only when it is on. Live 2026-12-12 20:02 |
+| G6 | services/entertainment.py | Forward to a real bridge with Entertainment API v2 (area id, application-id as PSK identity) | Pro and new firmware; v1 forwarding gives one colour per light |
+
+## Ours only
+| # | File | Change |
+|---|---|---|
+| O1 | HueObjects/EntertainmentConfiguration.py | channel positions for lights with `type: hue-strips` (our two strips) |
+| O2 | services/entertainment.py | `_BoxColours`: colour adjust read from the hue-strips page (:8098), imports /opt/hue-strips |
+| O3 | services/entertainment.py | inverse-distance blend of forwarded colours per Pro channel (our design choice inside G6) |
+| O5 | /opt/hue-strips (page + server) | "Bridge" card: switch "Keep the Hue Sync PC app connected" → PUT diyHue config 4/15 + /save |
+| O6 | services/entertainment.py + /opt/hue-strips | our hue-strips lights get the client's 16-bit colour (UDP 'H16' packet); hue-strips sends DDP 0x0C (16-bit) to a board whose /status says leds16, else 8-bit as before. Live 2026-12-12 20:26 |
+| O4 | services/updateManager.py | `githubInstall()` blocked |
+
+## Leftovers to clean
+| # | File | Change |
+|---|---|---|
+| L1 | services/entertainment.py | DONE 2026-12-12 16:08 (removed): openssl s_server `-msg -state` + every stderr line logged at INFO (debug from the DTLS hunt; noisy) |
+| L2 | services/entertainment.py | `-no_ticket` on s_server — check whether it is still needed before keeping |
+
+## Planned but never reached the Pi
+~~eventStreamer.py keepalive~~ now G7. mdns.py (Philips-style name "Hue Bridge - XXXXXX", port 443) and eventStreamer.py (keepalive 4 s) were patched only in the old Docker copy on proxmox2.
+
+## Review 2026-12-12 23:01 (signal walk; backups `*.bak_fable_20261212_230132`; harness `scratchpad/fable-pi/harness/`)
+| # | File | Change | Why |
+|---|---|---|---|
+| R1 | services/entertainment.py | `_BoxColours.refresh`: GET /box runs in its own thread (`_fetch`); the frame loop only reads the last answer | It was an HTTP request inside the frame loop once a second (measured: frame-path stalls of 38-175 ms each minute; up to 1 s with a slow hue-strips) |
+| R2 | services/entertainment.py | `HueConnection`: reconnect to the real bridge in a thread, at most every 5 s (`_reconnect`, `_busy`, `_stop`); the first PUT in `connect()` guarded | A lost session reconnected inside the frame loop on every frame (1-2 s wait each); an unreachable bridge raised out of `send()` and ended the Sync Box stream |
+| R3 | services/entertainment.py | `finish_entertainment`: a replaced stream's old relay gets `kill()`; `_stop` set at the stream's end | The old `openssl s_client` (-quiet ignores EOF) was never killed when a new stream had replaced the worker's |
+| R4 | services/entertainment.py + /opt/hue-strips/hue_strips.py | a TV spec that gives NaN/inf: colours go out as sent (`apply_f`, `Box.apply`), the spec is refused in `tv_spec_loop`; `udp_loop` catches any frame error | NaN raised in `send()` (stream ended) and in `Strip.push` (the strip's receive thread died for good) |
+| R5 | /opt/hue-strips/hue_strips.py | `tv_spec_loop` takes a new spec by content, not only by its version number | The TV app's version starts again after its restart (live: version 3): the same number with another spec (HDR now) was never taken |
+| R6 | /opt/hue-strips/hue_strips.py | `leds16_loop`: asks every 3 s until each board answered once, then every 30 s | Pi started before the network: 16-bit boards got 8-bit frames for the first 30-60 s |
+| R7 | /opt/hue-strips/hue_strips.py | `diyhue_keepalive()` kept for 5 s (reset by the page's switch) | Every GET /box made a request back into diyHue and a log line: 204 a minute while streaming, now 12 |

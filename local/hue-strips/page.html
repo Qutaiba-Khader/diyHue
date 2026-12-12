@@ -16,6 +16,18 @@ h1{margin:0;font-size:26px;font-weight:700}
 .pill.on{background:var(--accbg);color:var(--acc)}
 .dot{width:8px;height:8px;border-radius:4px;background:currentColor}
 section{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:14px}
+details.fx{display:flex;flex-direction:column;gap:14px}
+details.fx>summary{cursor:pointer;list-style:none;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px 18px;font-weight:600;font-size:16px;min-height:24px}
+details.fx>summary::-webkit-details-marker{display:none}
+details.fx[open]>summary{margin-bottom:14px}
+details.fx>section+section{margin-top:14px}
+section.dead{border:1px solid #7a2630;background:#1f1316;opacity:.6}
+.deadtag{background:#7a2630;color:#ffd7dc;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px}
+.deadrow{opacity:.55}
+.types{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px}
+.types button{min-height:64px;border-radius:14px;border:2px solid var(--line);background:var(--card);color:inherit;font-weight:700;font-size:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer}
+.types button.lit{background:#12302a;border-color:#7fe0c8;color:#7fe0c8}
+.types button .nowmark{font-size:12px;font-weight:600;color:#f0b35a}
 section.hdr{background:#1d1730;border-color:#3b2a52}
 .cap{margin:0;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 h2{margin:0;font-size:20px;font-weight:700}
@@ -83,17 +95,31 @@ h2{margin:0;font-size:20px;font-weight:700}
 </section>
 
 <section aria-label="Switches">
- <div class="row"><b style="font-size:16px">Adjust the box colours</b>
-  <button class="sw" id="en" type="button" aria-pressed="false" aria-label="Adjust the box colours"><i></i></button></div>
- <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">Set follows the Sync Box's HDR</b><span class="sub">The TV app can pick the set too (its Sync Box card)</span></div>
-  <button class="sw" id="fb" type="button" aria-pressed="false" aria-label="Set follows the Sync Box HDR"><i></i></button></div>
+ <span id="en" style="display:none"></span>
+ <div style="display:flex;flex-direction:column;gap:4px"><b style="font-size:16px">📺 Follow the TV app's colours for…</b>
+  <span class="sub">Tap a type to turn it on or off. Lit = while that type plays, the Sync Box colours (our strips and the Philips lights) go through the TV app's own colour formula. Off = they go out exactly as the box sent them. The type playing now is marked ▶ — read from the TV, which knows HLG (the box calls HLG "SDR"). The TV app's formula has two modes today: SDR, and HDR for every HDR type.</span></div>
+ <div class="types" role="group" aria-label="Content types">
+  <button type="button" data-ty="sdr">SDR</button>
+  <button type="button" data-ty="hdr10">HDR10</button>
+  <button type="button" data-ty="hlg">HLG</button>
+  <button type="button" data-ty="hdr10plus">HDR10+</button>
+  <button type="button" data-ty="dv">Dolby Vision</button>
+ </div>
+ <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px"><b style="font-size:16px">☀️ Philips lights' brightness</b>
+  <span class="sub">Lit = the Philips lights follow the boards' brightness (the TV app's "Box brightness"; same formula). Off = untouched: their brightness is the Sync Box's. Our strips always take it on the boards.</span></div>
+ <div class="types" role="group" aria-label="Philips lights brightness"><button type="button" id="briTile">Follows the boards</button></div>
+ <button type="button" id="srcTv" hidden></button><button type="button" id="srcBox" hidden></button><button type="button" id="ftv" hidden></button><button type="button" id="fb" hidden></button>
+</section>
+
+<details class="fx">
+<summary>⚙️ Formula values (saturation, gamma, each colour…) <span class="deadtag">✖ Not used — replaced by the TV app's own processing 2026-12-12</span></summary>
+<section aria-label="Set to edit"><span class="sub">Pick the set to change. The green one is the set in use now.</span>
  <div class="tabs" role="group" aria-label="Set to edit">
   <button type="button" data-edit="sdr">SDR<small>in use</small></button>
   <button type="button" data-edit="hdr">HDR<small>in use</small></button>
  </div>
  <button class="ghost" id="useBtn" type="button" hidden>Use this set now</button>
 </section>
-
 <section aria-labelledby="wholeT">
  <h2 id="wholeT">– · whole picture</h2>
  <div id="steps" style="display:flex;flex-direction:column;gap:12px"></div>
@@ -103,9 +129,17 @@ h2{margin:0;font-size:20px;font-weight:700}
  <div style="display:flex;flex-direction:column;gap:2px"><h2 id="hueT">– · each colour</h2><span class="sub">How rich each colour is. 100 = as the box sends it.</span></div>
  <div id="hues" style="display:flex;flex-direction:column;gap:10px"></div>
 </section>
+<div class="grid2">
+ <button class="ghost" id="copy" type="button">Copy</button>
+ <button class="ghost" id="reset" type="button">Reset</button>
+</div>
+<p class="note" style="padding:0 4px">Copy = take the other set's values into this one (e.g. start HDR from your SDR values). Reset = this set back to "no change" (everything 100, black 0).</p>
+<p class="note" style="padding:0 4px">The formula works in this order: black level, gamma, each colour, saturation, brightness, ceiling. Not used since 2026-12-12: nothing reads these values; the colours follow the TV app's own processing (📺 switch above).</p>
+</details>
 
-<section aria-labelledby="lbT">
- <h2 id="lbT">Strip brightness</h2>
+<section aria-labelledby="lbT" class="dead">
+ <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h2 id="lbT">Strip brightness</h2><span class="deadtag">✖ Not used — old idea, replaced 2026-12-12</span></div>
+ <span class="sub">Brightness now follows the Sync Box formula on the boards (box kept at 50 %). Nothing here changes the light.</span>
  <div class="grid4">
   <div class="mini"><span>Box</span><b id="lbBox">–</b></div>
   <div class="mini"><span>Set</span><b id="lbSet">–</b></div>
@@ -119,11 +153,6 @@ h2{margin:0;font-size:20px;font-weight:700}
   <button class="pm s" type="button" id="minU" aria-label="Lowest brightness up"></button></div>
 </section>
 
-<div class="grid2">
- <button class="ghost" id="copy" type="button">Copy</button>
- <button class="ghost" id="reset" type="button">Reset</button>
-</div>
-<p class="note" style="padding:0 4px">Order: black level, gamma, each colour, saturation, brightness, ceiling. Applied to our strips and to the Philips lights. Picture level and the HDR set can come from the TV app (its Sync Box card has the switches).</p>
 
 <section aria-labelledby="brT">
  <h2 id="brT">Bridge</h2>
@@ -171,22 +200,27 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
  else if(b.id==='lb')put({lightBri:!(P.params.lightBri??true)});
  else if(b.id==='minD'||b.id==='minU')put({minLevel:Math.max(0,Math.min(50,(P.params.minLevel??10)+(b.id==='minU'?5:-5)))});
  else if(b.id==='en')put({enabled:!P.params.enabled});
- else if(b.id==='fb')put({followBox:!P.params.followBox});
+ else if(b.id==='briTile')put({briSync:!P.params.briSync});
+ else if(b.dataset&&b.dataset.ty){const t=b.dataset.ty,cur=(P.params.syncTypes||{})[t]!==false;put({syncTypes:{[t]:!cur}})}
+ else if(b.id==='srcTv')put({followBox:false});
+ else if(b.id==='srcBox')put({followBox:true});
  else if(b.id==='rec')put({record:!P.status.record.on});
  else if(b.id==='ka'){const k=(P.bridge||{}).keepalive;if(k!=null)put({pcKeepalive:k>=15})}
  else if(b.id==='copy'){const o=edit==='sdr'?'hdr':'sdr';put({[edit]:Object.assign({},P.params[o])})}
  else if(b.id==='reset'){const z={};KEYS.forEach(x=>z[x[0]]=x[0]==='black'?0:100);HUES.forEach(x=>z[x[0]]=100);put({[edit]:z})}});
 function sws(cs){return (cs||[]).map(c=>`<span style="background:rgb(${c[0]},${c[1]},${c[2]})"></span>`).join('')}
 function show(j){P=j;const p=j.params,s=j.syncbox||{},st=j.status||{};if(!edit)edit=p.active;
- $('en').setAttribute('aria-pressed',!!p.enabled);$('fb').setAttribute('aria-pressed',!!p.followBox);$('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
+ $('en').setAttribute('aria-pressed',!!p.enabled);{const t=$('briTile'),on=!!p.briSync;t.className=on?'lit':'';t.setAttribute('aria-pressed',on);t.innerHTML='Follows the boards'+'<span class="nowmark">'+(j.boardPct!=null?'boards at '+Math.round(j.boardPct)+' %':'boards not read yet')+'</span>'}
+ document.querySelectorAll('[data-ty]').forEach(b=>{const on=(p.syncTypes||{})[b.dataset.ty]!==false,now=j.tvtype===b.dataset.ty;b.className=on?'lit':'';b.setAttribute('aria-pressed',on);const l=b.dataset.l||(b.dataset.l=b.textContent.trim());b.innerHTML=l+(now?'<span class="nowmark">▶ playing now</span>':'')});$('srcTv').className=p.followBox?'':'use';$('srcBox').className=p.followBox?'use':'';$('srcTv').setAttribute('aria-pressed',!p.followBox);$('srcBox').setAttribute('aria-pressed',!!p.followBox);$('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
  document.querySelectorAll('[data-edit]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.edit===edit);b.className=b.dataset.edit===p.active?'use':''});
  $('useBtn').hidden=edit===p.active;$('useBtn').textContent='Use '+edit.toUpperCase()+' now';
  const E=edit.toUpperCase();$('wholeT').textContent=E+' · whole picture';$('hueT').textContent=E+' · each colour';
  $('copy').textContent='Copy '+(edit==='sdr'?'HDR':'SDR')+' → '+E;$('reset').textContent='Reset '+E;
  if(!pending){KEYS.forEach(d=>drawVal(d[0],cur(d[0])));HUES.forEach(d=>drawVal(d[0],cur(d[0])))}
- $('now').className=p.active==='hdr'?'hdr':'';
- $('nowSet').textContent=p.enabled?p.active.toUpperCase()+' set':'Off';
- $('nowWhy').textContent=!p.enabled?'colours as sent':p.followBox?'follows the Sync Box':'picked by the TV or here';
+ const T=j.tvspec,tvOn=!!T,hs=tvOn?(T.hdrDecode&&T.hdrDecode.on?'HDR decode':T.hdrBoost&&T.hdrBoost.on?'HDR boost':''):'';
+ $('now').className=hs?'hdr':'';
+ $('nowSet').textContent=!tvOn?'Off':(hs||'SDR')+' · TV formula';
+ $('nowWhy').textContent=(j.tvtype?'playing: '+({sdr:'SDR',hdr10:'HDR10',hlg:'HLG',hdr10plus:'HDR10+',dv:'Dolby Vision'}[j.tvtype]||j.tvtype)+' · ':'')+(T?'TV formula':'as sent');
  const c=s.content||{},fmt=(c.format||'').toUpperCase();
  $('sbSig').textContent=c.width?(fmt||'–'):'nothing';$('sbIn').textContent=s.inputName||s.input||'–';
  $('lvl').textContent=(st.live??100)+' %';

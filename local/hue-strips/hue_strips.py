@@ -47,9 +47,15 @@ LIVE_HOLD_S = 10.0     # a live scale older than this is dropped (the TV app sto
 LIVE_TAU_S = 0.4       # the live scale glides to its new value with this time constant (no visible steps)
 
 
+# owner 2026-12-12: one tile per content type; a lit tile = the Sync Box colours follow the TV app's formula while that
+# type plays (the TV app's own type reading; the box reports HLG as SDR).
+SYNC_TYPES = ("sdr", "hdr10", "hlg", "hdr10plus", "dv")
+SYNC_TYPES_DEFAULT = {t: True for t in SYNC_TYPES}
+
+
 def default_params():
     one = {k: v[2] for k, v in SET_KEYS.items()}
-    return {"enabled": False, "active": "sdr", "followBox": False, "lightBri": True, "minLevel": MIN_LEVEL[2],
+    return {"enabled": False, "philips": False, "fromTv": True, "syncTypes": dict(SYNC_TYPES_DEFAULT), "briSync": False, "active": "sdr", "followBox": False, "lightBri": True, "minLevel": MIN_LEVEL[2],
             "sdr": dict(one), "hdr": dict(one)}
 
 
@@ -58,7 +64,8 @@ def merge_params(cur, body):
     an unknown key or a value outside its range refuses the whole body (nothing is applied)."""
     if not isinstance(body, dict):
         return None, None, "body: a JSON object"
-    new = {"enabled": cur["enabled"], "active": cur["active"], "followBox": cur.get("followBox", False),
+    new = {"enabled": cur["enabled"], "philips": cur.get("philips", False), "fromTv": cur.get("fromTv", True),
+           "syncTypes": dict(cur.get("syncTypes") or SYNC_TYPES_DEFAULT), "briSync": bool(cur.get("briSync", False)), "active": cur["active"], "followBox": cur.get("followBox", False),
            "lightBri": cur.get("lightBri", True), "minLevel": cur.get("minLevel", MIN_LEVEL[2]),
            "sdr": dict(cur["sdr"]), "hdr": dict(cur["hdr"])}
     live = None
@@ -67,6 +74,22 @@ def merge_params(cur, body):
             if not isinstance(v, bool):
                 return None, None, "enabled: true or false"
             new["enabled"] = v
+        elif k == "briSync":   # owner 2026-12-12: the Philips lights' brightness follows the boards' (box model)
+            if not isinstance(v, bool):
+                return None, None, "briSync: true or false"
+            new["briSync"] = v
+        elif k == "syncTypes":
+            if not isinstance(v, dict) or any(t not in SYNC_TYPES or not isinstance(x, bool) for t, x in v.items()):
+                return None, None, "syncTypes: {type: true/false}, types " + ", ".join(SYNC_TYPES)
+            new["syncTypes"].update(v)
+        elif k == "fromTv":   # 2026-12-12: the SDR/HDR formula and the SDR/HDR choice come from the TV app
+            if not isinstance(v, bool):
+                return None, None, "fromTv: true or false"
+            new["fromTv"] = v
+        elif k == "philips":   # 2026-12-12: the formulas on the Philips lights (diyHue forwarding), apart from our strips
+            if not isinstance(v, bool):
+                return None, None, "philips: true or false"
+            new["philips"] = v
         elif k == "lightBri":
             if not isinstance(v, bool):
                 return None, None, "lightBri: true or false"
@@ -299,13 +322,29 @@ class Box:
 
     def apply(self, points, now=None):
         """The stream's points -> the points to show, or None when the box adjustments are off (show them as sent)."""
-        if not self.params["enabled"]:
-            return None
+        # owner 2026-12-12: the tile of the type playing now decides (tv_spec_now): lit = TV formula, else as sent
+        t0 = time.perf_counter_ns()
+        try:
+            spec = tv_spec_now()
+            if spec is None:
+                return None   # nothing from the TV yet: as sent
+            import tv_colour
+            out = [list(tv_colour.apply(p, spec)) for p in points]
+            if not all(0.0 <= v <= 255.0 for p in out for v in p):
+                return None   # NaN / inf from a broken spec: as sent
+        except Exception:
+            return None   # a spec tv_colour cannot use: as sent (never a dead receive thread)
+        us = (time.perf_counter_ns() - t0) / 1000.0
+        self.frames += 1
+        self.cost_avg_us += (us - self.cost_avg_us) / min(self.frames, 200)
+        if us > self.cost_max_us:
+            self.cost_max_us = us
+        return out
         t0 = time.perf_counter_ns()
         with self.lock:
             k = self.dimmer(self._live(time.monotonic() if now is None else now))[0]
             lut, sat, cap, black, hues = self._lut, self._sat, self._cap, self._black, self._hues
-        out = [adjust_point(p[0], p[1], p[2], lut, sat, k, cap, black, hues) for p in points]
+        out = [adjust_point(int(p[0] + 0.5), int(p[1] + 0.5), int(p[2] + 0.5), lut, sat, k, cap, black, hues) for p in points]
         us = (time.perf_counter_ns() - t0) / 1000.0
         self.frames += 1
         self.cost_avg_us += (us - self.cost_avg_us) / min(self.frames, 200)
@@ -468,19 +507,25 @@ class Strip:
         self.seq = 0
         self.lock = threading.Lock()
         self.stream_at = 0.0
+        self.leds16 = False             # the board takes DDP 0x0C (its /status says leds16); checked every 30 s
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     def push(self):
         if self.gradient_leds:
             return self.push_gradient()
         points = self.out or self.points
-        px = bytearray(3 * len(self.led_map))
+        w16 = self.leds16               # points are on the 0-255 scale, fractions kept (16-bit input)
+        bpl = 6 if w16 else 3
+        px = bytearray(bpl * len(self.led_map))
         for i, pts in enumerate(self.led_map):
             if pts:
-                c = [sum(points[p][k] for p in pts) // len(pts) for k in range(3)]
-                px[3 * i:3 * i + 3] = bytes(c)
+                c = [sum(points[p][k] for p in pts) / len(pts) for k in range(3)]
+                if w16:
+                    px[6 * i:6 * i + 6] = b"".join(max(0, min(65535, int(round(v * 257)))).to_bytes(2, "big") for v in c)
+                else:
+                    px[3 * i:3 * i + 3] = bytes(max(0, min(255, int(v + 0.5))) for v in c)
         self.seq = (self.seq + 1) & 0x0F or 1
-        hdr = bytes([0x41, self.seq, 0x01, 0x01, 0, 0, 0, 0, (len(px) >> 8) & 0xFF, len(px) & 0xFF])
+        hdr = bytes([0x41, self.seq, 0x0C if w16 else 0x01, 0x01, 0, 0, 0, 0, (len(px) >> 8) & 0xFF, len(px) & 0xFF])
         try:
             self.sock.sendto(hdr + px, self.board)
         except OSError:
@@ -489,14 +534,19 @@ class Strip:
     def push_gradient(self):
         k, n = max(1, min(self.seen, self.n)), self.gradient_leds
         points = self.out or self.points
-        px = bytearray(3 * self.total_leds)
+        w16 = self.leds16
+        px = bytearray((6 if w16 else 3) * self.total_leds)
         for i in range(n):
             f = (i / (n - 1)) * (k - 1) if k > 1 else 0.0
             a = int(f); b = min(a + 1, k - 1); w = f - a
             pa, pb = points[a], points[b]
-            px[3 * i:3 * i + 3] = bytes(int(pa[j] * (1 - w) + pb[j] * w + 0.5) for j in range(3))
+            c = [pa[j] * (1 - w) + pb[j] * w for j in range(3)]
+            if w16:
+                px[6 * i:6 * i + 6] = b"".join(max(0, min(65535, int(round(v * 257)))).to_bytes(2, "big") for v in c)
+            else:
+                px[3 * i:3 * i + 3] = bytes(max(0, min(255, int(v + 0.5))) for v in c)
         self.seq = (self.seq + 1) & 0x0F or 1
-        hdr = bytes([0x41, self.seq, 0x01, 0x01, 0, 0, 0, 0, (len(px) >> 8) & 0xFF, len(px) & 0xFF])
+        hdr = bytes([0x41, self.seq, 0x0C if w16 else 0x01, 0x01, 0, 0, 0, 0, (len(px) >> 8) & 0xFF, len(px) & 0xFF])
         try:
             self.sock.sendto(hdr + px, self.board)
         except OSError:
@@ -553,15 +603,149 @@ STRIPS = [
 ]
 
 
+TV_SET_KEYS = {"Sat": "sat", "Bri": "bri", "Cap": "cap", "Gamma": "gamma", "Black": "black", "R": "r", "O": "o",
+               "Y": "y", "G": "g", "C": "c", "B": "b", "M": "m"}
+
+
+def pull_from_tv_once():
+    """At start, once (backup for a missed push): with fromTv on, read the TV app's SDR/HDR formula and its choice from
+    its /api/state. TV not answering for 2 minutes: keep the saved values and stop trying."""
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if not BOX.params.get("fromTv", True):
+            return
+        try:
+            with urllib.request.urlopen("http://%s:8099/api/state" % TV_IP, timeout=4) as r:
+                full = json.load(r)
+            s = full["box"]["settings"]
+            body = {}
+            for side in ("Sdr", "Hdr"):
+                one = {pk: int(s["box" + side + tk]) for tk, pk in TV_SET_KEYS.items() if ("box" + side + tk) in s}
+                if one:
+                    body[side.lower()] = one
+            if s.get("boxSetAuto"):   # the set follows the TV's own HDR flag (HLG included)
+                body["active"] = "hdr" if (full.get("tvFollow") or {}).get("tvHdr") == 1 else "sdr"   # 1 / 0 / -1 (unknown = sdr, as the TV)
+            elif s.get("boxSet") in ("sdr", "hdr"):
+                body["active"] = s["boxSet"]
+            if BOX.params.get("followBox"):
+                body.pop("active", None)   # the Sync Box decides
+            err = BOX.put(body) if body else None
+            print("pulled the SDR/HDR formula from the TV app" + (": refused " + err if err else ""), flush=True)
+            return
+        except Exception:
+            time.sleep(10)
+
+
+TV_SPEC = {"spec": None, "version": None}
+
+
+def tv_spec_loop():
+    """Every 2 s: the TV app's own colour processing (GET /api/colour-pipeline, small JSON). Only a new "version" is
+    taken; the TV not answering keeps the last one."""
+    while True:
+        try:
+            with urllib.request.urlopen("http://%s:8099/api/colour-pipeline" % TV_IP, timeout=3) as r:
+                s = json.load(r)
+            # 2026-12-12: compared by content. The TV app's version starts again after its restart, so the same
+            # number can carry another spec (e.g. HDR now) - by the number alone it was never taken.
+            if s.get("schema") == 1 and s != TV_SPEC["spec"]:
+                import tv_colour
+                for d, b in ((False, False), (False, True), (True, False)):   # every stage once: a bad spec is refused here
+                    t = json.loads(json.dumps(s)); t["hdrDecode"]["on"], t["hdrBoost"]["on"] = d, b
+                    if not all(0.0 <= v <= 255.0 for v in tv_colour.apply((200.0, 100.0, 50.0), t)):
+                        raise ValueError("spec gives no number")
+                TV_SPEC["spec"], TV_SPEC["version"] = s, s.get("version")
+        except Exception:
+            pass
+        time.sleep(2)
+
+
+def tv_content_type():
+    """What plays now, from the TV app: its own HDR type when it reports one, else SDR / HDR10 from its HDR flag."""
+    s = TV_SPEC["spec"]
+    if s is None:
+        return None
+    t = str(s.get("hdrType") or "").lower().replace("-", "").replace(" ", "")
+    if t in SYNC_TYPES:
+        return t
+    if t in ("pq", "hdr"):
+        return "hdr10"
+    if t in ("dolbyvision", "dovi"):
+        return "dv"
+    return "hdr10" if s.get("mode") == "hdr" else "sdr"
+
+
+def tv_spec_now():
+    """The TV app's formula to use now, or None (= colours as the box sent them): only while the tile of the type
+    playing now is lit. The TV app's formula has two modes today (SDR, HDR); every HDR type uses its HDR one."""
+    s = TV_SPEC["spec"]
+    if s is None:
+        return None
+    t = tv_content_type()
+    if not (BOX.params.get("syncTypes") or SYNC_TYPES_DEFAULT).get(t, False):
+        return None
+    return s
+
+
+BOARD_BRI = {"pct": None}
+
+
+def board_bri_loop():
+    """Every 5 s: the boards' brightness (box model %, box_pct in their /config), the brightness of our strips."""
+    while True:
+        for st in STRIPS:
+            try:
+                with urllib.request.urlopen("http://%s/config" % st.board[0], timeout=3) as r:
+                    c = json.load(r)
+                if c.get("bright_model") == 1 and isinstance(c.get("box_pct"), (int, float)):
+                    BOARD_BRI["pct"] = float(c["box_pct"])
+                    break
+            except Exception:
+                pass
+        time.sleep(5)
+
+
+def philips_bri_factor():
+    """The factor for the Philips lights, or None (= their brightness as the box sent it)."""
+    if not BOX.params.get("briSync") or BOARD_BRI["pct"] is None:
+        return None
+    p = BOARD_BRI["pct"]
+    return (p + 5.55) / 55.55 if p <= 50 else 1 + 0.06 * (p - 50)   # the Sync Box brightness model (box_brightness.py)
+
+
+def leds16_loop():
+    """Every 30 s: does each board take 16-bit DDP (0x0C)? Its /status says "leds16": true (firmware 2026-12-12+)."""
+    known = set()
+    while True:
+        for st in STRIPS:
+            try:
+                with urllib.request.urlopen("http://%s/status" % st.board[0], timeout=3) as r:
+                    st.leds16 = bool(json.load(r).get("leds16"))
+                known.add(st.name)
+            except Exception:
+                pass                    # unreachable: keep the last answer
+        # 2026-12-12: until every board answered once (the Pi starts before the network is up), ask again in 3 s:
+        # a board got 8-bit frames for the first 30 s
+        time.sleep(30 if len(known) == len(STRIPS) else 3)
+
+
 def on_stream(st, d, now, box=None, drained=0):
     """One stream packet [point, r, g, b]... for this strip: keep the points, adjust them, send the DDP frame."""
     box = BOX if box is None else box
     with st.lock:
-        st.seen = max(1, len(d) // 4)
-        for i in range(0, len(d) - 3, 4):
-            p = d[i]
-            if p < st.n:
-                st.points[p] = [d[i + 1], d[i + 2], d[i + 3]]
+        if d[:3] == b"H16":   # local patch 2026-12-12: [point, R16, G16, B16 big-endian]..., kept as 0-255 with fractions
+            d = d[3:]
+            st.seen = max(1, len(d) // 7)
+            for i in range(0, len(d) - 6, 7):
+                p = d[i]
+                if p < st.n:
+                    st.points[p] = [int.from_bytes(d[i + 1 + 2 * j:i + 3 + 2 * j], "big") / 257.0 for j in range(3)]
+        else:
+            st.seen = max(1, len(d) // 4)
+            for i in range(0, len(d) - 3, 4):
+                p = d[i]
+                if p < st.n:
+                    st.points[p] = [d[i + 1], d[i + 2], d[i + 3]]
         st.stream_at = now
         box.record_frame(st.name, st.points[:st.seen])
         st.out = box.apply(st.points, now)
@@ -585,7 +769,12 @@ def udp_loop(st):
         except socket.timeout:
             pass
         s.settimeout(None)
-        on_stream(st, d, time.monotonic(), drained=drained)
+        try:
+            on_stream(st, d, time.monotonic(), drained=drained)
+        except Exception as e:   # 2026-12-12: never a dead receive thread; this frame is dropped, the next one is taken
+            if time.monotonic() - getattr(st, "err_at", 0.0) > 60:
+                st.err_at = time.monotonic()
+                print("stream frame dropped (%s): %r" % (st.name, e), file=sys.stderr, flush=True)
 
 
 def make_handler(st):
@@ -656,8 +845,21 @@ DIYHUE_CONFIG = "/opt/hue-emulator/config/config.yaml"
 PC_KEEPALIVE_S = 4                   # the Hue Sync desktop app drops a quiet event stream after ~15 s
 
 
+_KEEPALIVE = [0.0, None]   # when read, the answer
+
+
 def diyhue_keepalive():
-    """diyHue's event-stream keepalive in seconds (15 = stock), None when diyHue does not answer."""
+    """diyHue's event-stream keepalive in seconds (15 = stock), None when diyHue does not answer.
+    2026-12-12: kept for 5 s. Every GET /box (diyHue itself once a second while streaming, the page, the TV app)
+    made a request back into diyHue and a line in its log."""
+    now = time.monotonic()
+    if now - _KEEPALIVE[0] >= 5.0:
+        _KEEPALIVE[1] = _read_diyhue_keepalive()
+        _KEEPALIVE[0] = now
+    return _KEEPALIVE[1]
+
+
+def _read_diyhue_keepalive():
     # diyHue's API leaves this key out of /config, so read its saved config (the switch saves it at once)
     try:
         with urllib.request.urlopen(DIYHUE_LOCAL + "/api/local/config", timeout=1.0) as r:
@@ -683,6 +885,7 @@ def set_diyhue_keepalive(on):
         r.read()
     with urllib.request.urlopen(DIYHUE_LOCAL + "/save", timeout=5.0) as r:
         r.read()
+    _KEEPALIVE[0] = 0.0   # read again on the next GET /box
 
 
 def make_box_handler(box, strips, token):
@@ -735,6 +938,10 @@ def make_box_handler(box, strips, token):
         def full(self):
             st = box.status(strips)
             st["bridge"] = {"keepalive": diyhue_keepalive()}
+            st["tvspec"] = tv_spec_now()
+            st["tvtype"] = tv_content_type()
+            st["philipsBri"] = philips_bri_factor()
+            st["boardPct"] = BOARD_BRI["pct"]
             return st
 
         def do_PUT(self):
@@ -752,10 +959,14 @@ def make_box_handler(box, strips, token):
             except ValueError:
                 self.reply(400, {"error": "body: not JSON"})
                 return
-            # owner 2026-12-11: the SDR/HDR values belong to this page; the TV app only switches on/off, picks the set
-            # and sends the picture level, so values it carries are dropped here
-            if isinstance(body, dict) and self.client_address[0] == TV_IP:
-                body = {k: v for k, v in body.items() if k not in ("sdr", "hdr")}
+            # owner 2026-12-12: one switch (fromTv). On: the TV app's SDR/HDR formula and its SDR/HDR choice are taken.
+            # Off: this page's own values and choice are kept, and the TV's are dropped.
+            if isinstance(body, dict) and self.client_address[0] == TV_IP and not box.params.get("fromTv", True):
+                body = {k: v for k, v in body.items() if k not in ("sdr", "hdr", "active")}
+            # owner 2026-12-12: who decides SDR/HDR - the TV (default) or the Sync Box (followBox). Box picked: the TV's
+            # choice is dropped. (The box does not recognise HLG: it reports SDR.)
+            if isinstance(body, dict) and self.client_address[0] == TV_IP and box.params.get("followBox"):
+                body = {k: v for k, v in body.items() if k != "active"}
             if isinstance(body, dict) and "pcKeepalive" in body:
                 on = body.pop("pcKeepalive")
                 if not isinstance(on, bool):
@@ -794,6 +1005,10 @@ if __name__ == "__main__":
         srv = ThreadingHTTPServer(("127.0.0.1", st.port), make_handler(st))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=SYNCBOX.loop, args=(BOX,), daemon=True).start()
+    threading.Thread(target=leds16_loop, daemon=True).start()
+    threading.Thread(target=pull_from_tv_once, daemon=True).start()
+    threading.Thread(target=tv_spec_loop, daemon=True).start()
+    threading.Thread(target=board_bri_loop, daemon=True).start()
     try:
         start_box_server(BOX, STRIPS, read_token())
     except OSError as e:      # the port is taken: the strips still work, only the box params are out of reach
