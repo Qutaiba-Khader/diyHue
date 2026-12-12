@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from functions.colors import convert_rgb_xy, convert_xy
 from functions.entertainment import apply_stop_preference, snapshot_lights
 from HueObjects import StreamEvent
+from lights.protocols import hue as hue_protocol
 from services import entertainment_stream
 import paho.mqtt.publish as publish
 import time
@@ -188,7 +189,7 @@ def findGradientStrip(group):
     return "not found"
 
 def get_hue_entertainment_group(light, groupname):
-    group = requests.get("https://" + light.protocol_cfg["ip"] + "/api/" + light.protocol_cfg["hueUser"] + "/groups/", timeout=3, verify=False)
+    group = hue_protocol.bridge_request("get", light.protocol_cfg["ip"], "/api/" + light.protocol_cfg["hueUser"] + "/groups/")
     #logging.debug("Returned Groups: " + group.text)
     groups = json.loads(group.text)
     out = -1
@@ -198,6 +199,62 @@ def get_hue_entertainment_group(light, groupname):
             out = i
             logging.debug("Found Corresponding entertainment group with id " + out + " for light " + light.name)
     return int(out)
+
+
+def _find_v2_area(v2, hue_group, name):
+    """The real bridge's v2 entertainment configuration of a v1 group (by id, else by name), or None."""
+    areas = (v2 or {}).get("areas", [])
+    return (next((a for a in areas if a.get("id_v1") == "/groups/" + str(hue_group)), None)
+            or next((a for a in areas if a.get("metadata", {}).get("name") == name), None))
+
+
+def plan_hue_forward(group):
+    """Re-read the real Hue bridge for a new stream of this area.
+
+    Mirrored lights (protocol hue) get the model the real bridge reports now,
+    and a light with several channels in the real area gets the same channels
+    here, at the real positions. Returns None when nothing is forwarded, else
+    {"ip", "group": real v1 group id, "lights": [real light ids in it], "v2"}.
+    """
+    mirrors = [ref() for ref in group.lights if ref() is not None and ref().protocol == "hue"]
+    bridge = bridgeConfig["config"].get("hue") or {}
+    if not mirrors or not bridge.get("ip") or not bridge.get("hueUser"):
+        return None
+    ip, user = bridge["ip"], bridge["hueUser"]
+    try:
+        v2 = hue_protocol.read_v2(ip, user)
+        if hue_protocol.refresh_mirrors(mirrors, ip, user, v2):
+            configManager.bridgeConfig.mark_dirty("lights")
+            for light in mirrors:
+                light.genStreamEvent(light.getV2Api())
+        real_groups = hue_protocol.bridge_request("get", ip, "/api/" + user + "/groups").json()
+        if not isinstance(real_groups, dict):  # an error list, e.g. unknown user
+            raise ValueError(real_groups)
+    except Exception as e:
+        logging.info("hue forward: off, real bridge %s cannot be read: %s", ip, e)
+        return None
+    ids = {str(light.protocol_cfg["id"]) for light in mirrors}
+    hue_group = next((gid for gid, grp in real_groups.items() if isinstance(grp, dict) and grp.get("name") == group.name
+                      and grp.get("type") == "Entertainment" and ids & set(grp.get("lights", []))), None)
+    if hue_group is None:
+        logging.info("hue forward: off, the real bridge has no entertainment area named %s with these lights", group.name)
+        return None
+    area = _find_v2_area(v2, hue_group, group.name)
+    if area is not None:
+        positions = hue_protocol.area_layout(area, v2["ent2light"])[1]
+        changed = False
+        for light in mirrors:
+            current = group.locations.get(light) or [{"x": 0, "y": 0, "z": 0}]
+            real = positions.get(int(light.protocol_cfg["id"]), [])
+            wanted = real if len(real) > 1 else current[:1]
+            if wanted != current:
+                group.locations[light] = [dict(position) for position in wanted]
+                changed = True
+        if changed:
+            configManager.bridgeConfig.mark_dirty("groups")
+            group.update_attr({})  # tell the clients about the new channels
+    return {"ip": ip, "group": int(hue_group), "v2": v2,
+            "lights": [int(i) for i in ids & set(real_groups[hue_group].get("lights", []))]}
 
 YeelightConnections = {}
 
@@ -343,21 +400,19 @@ def _entertainmentService(group, user, session):
 
     lights_v2 = []
     lights_v1 = {}
-    hueGroup  = -1
-    hueGroupLights = {}
+    # Before the channels are mapped: this may change the channels of mirrored lights.
+    hue_plan = plan_hue_forward(group)
+    hueGroup = hue_plan["group"] if hue_plan else -1
+    hueGroupLights = {light_id: [] for light_id in hue_plan["lights"]} if hue_plan else {}
     hueLightPos = {}
     for light in group.lights:
         lights_v1[int(light().id_v1)] = light()
-        if light().protocol == "hue":
-            matched_group = get_hue_entertainment_group(light(), group.name)
-            if matched_group != -1:
-                hueGroup = matched_group
-                hueGroupLights[int(light().protocol_cfg["id"])] = [] # Add light id to list
-                try:  # local patch 2026-12-11: where the box sampled this light (x = left/right, z = up/down)
-                    _loc = group.locations[light()][0]
-                    hueLightPos[int(light().protocol_cfg["id"])] = (float(_loc["x"]), float(_loc["z"]))
-                except Exception:
-                    pass
+        if light().protocol == "hue" and int(light().protocol_cfg["id"]) in hueGroupLights:
+            try:  # where the client sampled this light (x = left/right, z = up/down)
+                _loc = group.locations[light()][0]
+                hueLightPos[int(light().protocol_cfg["id"])] = (float(_loc["x"]), float(_loc["z"]))
+            except Exception:
+                pass
         bridgeConfig["lights"][light().id_v1].state["mode"] = "streaming"
         bridgeConfig["lights"][light().id_v1].state["on"] = True
         bridgeConfig["lights"][light().id_v1].state["colormode"] = "xy"
@@ -384,8 +439,8 @@ def _entertainmentService(group, user, session):
     logging.debug(lights_v1)
     logging.debug(lights_v2)
     if hueGroup != -1:  # If we have found a hue Brige containing a suitable entertainment group for at least one Lamp, we connect to it
-        h = HueConnection(bridgeConfig["config"]["hue"]["ip"])
-        h._srcPos = hueLightPos
+        h = HueConnection(hue_plan["ip"])
+        h._srcPos, h._v2, h._areaName = hueLightPos, hue_plan["v2"], group.name
         h._chanPos, h._chanColours = hueChanPos, hueChanColours
         h.connect(hueGroup, hueGroupLights)
         bridgeConfig["groups"][group.id_v1].stream["_hue"] = h  # store for shutdown cleanup
@@ -810,84 +865,108 @@ class _BoxColours:
 _boxColours = _BoxColours()
 
 class HueConnection(object):
+    """Forwards the colours of mirrored lights to the entertainment area of a real Hue bridge.
+
+    The mode is chosen at every (re)connect from what the bridge answers:
+    Entertainment API v2 (one colour per channel of the real area) when it has
+    a v2 entertainment configuration for the group and hands out an
+    application id, else v1 (one colour per light).
+    """
     _connected = False
     _ip = ""
     _entGroup = -1
     _connection = ""
     _hueLights = []
 
-    def __init__(self, ip):
+    def __init__(self, ip, user=None, key=None):
         self._ip = ip
+        self._user = user or bridgeConfig["config"]["hue"]["hueUser"]
+        self._key = key or bridgeConfig["config"]["hue"].get("hueKey")
 
     def connect(self, hueGroup, *lights):
         self._entGroup = hueGroup
         self._hueLights = lights
         self.disconnect()
 
-        url = "https://" + str(self._ip) + "/api/" + bridgeConfig["config"]["hue"]["hueUser"] + "/groups/" + str(self._entGroup)
-        r = requests.put(url, json={"stream":{"active":True}}, timeout=3, verify=False)
+        r = hue_protocol.bridge_request("put", self._ip, "/api/" + self._user + "/groups/" + str(self._entGroup), json={"stream":{"active":True}})
         logging.debug("Outgoing connection to hue Bridge returned: " + r.text)
-        self._setupV2()
+        why = self._setupV2()
         try:
-            _opensslCmd = [_OPENSSL_BIN, 's_client', '-quiet', '-cipher', 'PSK-AES128-GCM-SHA256:@SECLEVEL=0', '-dtls1_2', '-psk', bridgeConfig["config"]["hue"]["hueKey"], '-psk_identity', (self._pskId or bridgeConfig["config"]["hue"]["hueUser"]), '-connect', self._ip + ':2100']
-            self._connection = Popen(_opensslCmd, stdin=PIPE, stdout=None, stderr=PIPE)
-            # Drain stderr in a daemon thread to prevent pipe buffer from filling
-            # and deadlocking the openssl process (stderr pipe is OS-buffered and
-            # will block the child if never consumed).
-            def _drain_stderr(proc):
-                try:
-                    for _line in proc.stderr:
-                        pass
-                except Exception:
-                    pass
-            import threading as _thr
-            _thr.Thread(target=_drain_stderr, args=[self._connection], daemon=True).start()
-            sleep(1) # Wait for DTLS handshake
-            err = self._connection.poll()
-            if err is not None:
-                self._connected = False
+            self._connected = False
+            if self._v2area and not self._open(self._pskId):
+                why = "the bridge refused the v2 DTLS session"
+                self._v2area, self._v2ch = None, []
+            if not self._v2area:
+                self._connected = self._open(self._user)
+            else:
+                self._connected = True
+            if not self._connected:
                 self.disconnect()
                 return
-            self._connected = True
+            self._logMode("v2, area %s, %d channels" % (self._areaName, len(self._v2ch)) if self._v2area else "v1, one colour per light (%s)" % why)
         except Exception as e:
             logging.info("Error connecting to Hue bridge for entertainment. Is a proper hueKey set? openssl connection returned: %s", e)
             self.disconnect()
 
-    # local patch 2026-12-11: stream to the real bridge in Entertainment API v2, one colour per channel of its area
-    # (gradient strips: one channel per segment group). Each channel gets an inverse-distance blend of the colours
-    # the box sent for the forwarded lights, by position, so a strip's segments shade towards their neighbours.
+    def _open(self, identity):
+        """Start the DTLS session; True when it is still up after the handshake time."""
+        _opensslCmd = [_OPENSSL_BIN, 's_client', '-quiet', '-cipher', 'PSK-AES128-GCM-SHA256:@SECLEVEL=0', '-dtls1_2', '-psk', self._key, '-psk_identity', identity, '-connect', self._ip + ':2100']
+        self._connection = Popen(_opensslCmd, stdin=PIPE, stdout=None, stderr=PIPE)
+        # Drain stderr in a daemon thread to prevent pipe buffer from filling
+        # and deadlocking the openssl process (stderr pipe is OS-buffered and
+        # will block the child if never consumed).
+        def _drain_stderr(proc):
+            try:
+                for _line in proc.stderr:
+                    pass
+            except Exception:
+                pass
+        import threading as _thr
+        _thr.Thread(target=_drain_stderr, args=[self._connection], daemon=True).start()
+        sleep(1) # Wait for DTLS handshake
+        return self._connection.poll() is None
+
+    def _logMode(self, mode):
+        if mode != self._mode:  # once per stream, again only when a reconnect changes it
+            self._mode = mode
+            logging.info("hue forward to %s: %s", self._ip, mode)
+
+    # Entertainment API v2 to the real bridge: one colour per channel of its area (gradient strips: one channel
+    # per segment group). A channel takes the colour the client sent for the same channel of the mirrored light;
+    # without one it gets an inverse-distance blend, by position, of the colours that were sent.
     _v2area = None
     _pskId = None
     _v2ch = []
     _srcPos = {}
     _seq = 0
+    _v2 = None        # v2 view read at the stream start; a reconnect reads it again
+    _areaName = None
+    _mode = None
 
     def _setupV2(self):
+        """Prepare v2 streaming. Returns None when v2 is ready, else why v1 is used."""
         self._v2area, self._v2ch, self._pskId = None, [], None
         try:
-            hdr = {"hue-application-key": bridgeConfig["config"]["hue"]["hueUser"]}
-            base = "https://" + str(self._ip) + "/clip/v2/resource/"
-            ents = requests.get(base + "entertainment", headers=hdr, timeout=3, verify=False).json()["data"]
-            lights = requests.get(base + "light", headers=hdr, timeout=3, verify=False).json()["data"]
-            cfgs = requests.get(base + "entertainment_configuration", headers=hdr, timeout=3, verify=False).json()["data"]
-            dev2v1 = {l["owner"]["rid"]: int(l["id_v1"].split("/")[-1]) for l in lights if l.get("id_v1")}
-            ent2v1 = {e["id"]: dev2v1.get(e["owner"]["rid"]) for e in ents}
-            cfg = next((c for c in cfgs if c.get("id_v1") == "/groups/" + str(self._entGroup)), None)
+            hdr = {"hue-application-key": self._user}
+            v2, self._v2 = self._v2 or hue_protocol.read_v2(self._ip, self._user), None
+            if v2 is None:
+                return "the bridge has no v2 API"
+            cfg = _find_v2_area(v2, self._entGroup, self._areaName)
             if not cfg:
-                logging.info("hue v2: no entertainment configuration for /groups/%s, staying on v1", self._entGroup)
-                return
-            chans = []
-            for c in cfg["channels"]:
-                pos = c.get("position", {})
-                owners = [ent2v1.get(m["service"]["rid"]) for m in c.get("members", [])]
-                chans.append((int(c["channel_id"]), (float(pos.get("x", 0)), float(pos.get("z", 0))), [o for o in owners if o is not None]))
-            requests.put(base + "entertainment_configuration/" + cfg["id"], json={"action": "start"}, headers=hdr, timeout=3, verify=False)
+                return "no v2 entertainment configuration for group %s" % self._entGroup
+            chans = [(cid, (pos["x"], pos["z"]), sources) for cid, pos, sources in hue_protocol.area_layout(cfg, v2["ent2light"])[0]]
+            start = hue_protocol.bridge_request("put", self._ip, "/clip/v2/resource/entertainment_configuration/" + cfg["id"], json={"action": "start"}, headers=hdr)
+            if start.status_code >= 400:
+                return "the bridge refused the v2 start (HTTP %s)" % start.status_code
             # v2 streaming wants the application id as the DTLS PSK identity (the username only works for v1)
-            self._pskId = requests.get("https://" + str(self._ip) + "/auth/v1", headers=hdr, timeout=3, verify=False).headers.get("hue-application-id")
+            self._pskId = hue_protocol.bridge_request("get", self._ip, "/auth/v1", headers=hdr).headers.get("hue-application-id")
+            if not self._pskId:
+                return "the bridge gave no hue-application-id"
             self._v2area, self._v2ch = cfg["id"], chans
-            logging.info("hue v2: streaming to area %s with %d channels", cfg["metadata"]["name"], len(chans))
+            self._areaName = cfg.get("metadata", {}).get("name", self._areaName)
+            return None
         except Exception as e:
-            logging.info("hue v2 setup failed, staying on v1: %s", e)
+            return "v2 setup failed: %s" % e
 
     _chanPos = {}
     _chanColours = {}
@@ -917,10 +996,9 @@ class HueConnection(object):
 
     def disconnect(self):
         try:
-            url = "https://" + str(self._ip) + "/api/" + bridgeConfig["config"]["hue"]["hueUser"] + "/groups/" + str(self._entGroup)
             if self._connected:
                 self._connection.kill()
-            requests.put(url, json={"stream": {"active": False}}, timeout=3, verify=False)
+            hue_protocol.bridge_request("put", self._ip, "/api/" + self._user + "/groups/" + str(self._entGroup), json={"stream": {"active": False}})
             self._connected = False
         except:
             pass
@@ -930,11 +1008,14 @@ class HueConnection(object):
             _boxColours.refresh()
             self._seq = (self._seq + 1) & 0xFF
             arr = bytearray("HueStream", 'ascii') + bytes([2, 0, self._seq, 0, 0, 0, 0]) + self._v2area.encode('ascii')
-            for cid, pos, owners in self._v2ch:
-                rgb = self._blend(lights, pos)
+            for cid, pos, sources in self._v2ch:
+                own = [self._chanColours[source] for source in sources if self._chanColours.get(source)]
+                if own:  # what the client sent for this very channel
+                    rgb = [sum(colour[i] for colour in own) / len(own) for i in range(3)]
+                else:
+                    rgb = self._blend(lights, pos)
                 if rgb is None:
-                    own = next((lights[o] for o in owners if lights.get(o)), None)
-                    rgb = own if own else [0, 0, 0]
+                    rgb = next((lights[light] for light, _n in sources if lights.get(light)), [0, 0, 0])
                 r, g, b = (max(0, min(255, int(v))) for v in rgb[:3])
                 r, g, b = _boxColours.apply(r, g, b)
                 arr += bytes([cid, r, r, g, g, b, b])
