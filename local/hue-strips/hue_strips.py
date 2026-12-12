@@ -1,0 +1,802 @@
+#!/usr/bin/env python3
+"""hue-strips: middleman between diyHue and the two ESP32 strip boards (no board firmware change).
+
+diyHue sees each strip as ONE Hue gradient light (protocol native_multi):
+  - TV backlight  = Hue gradient lightstrip (LCX004) with 8 points = the owner's 8 channels -> 127.0.0.1:2101
+  - Wall          = Hue gradient lightstrip (LCX004) with 3 points = channels 1/2/3        -> 127.0.0.1:2102
+Streaming: diyHue sends UDP [point, r, g, b]... to the light's ip:port; this program spreads the points over the
+strip's LEDs (owner's 8 ray-channel ranges) and sends one DDP frame to the board (UDP 4048).
+Outside streaming (Hue app on/off/colour) it answers the native_multi HTTP API (/detect, /state).
+
+Box colours (2026-12-11): the Hue Sync Box knows nothing about the TV's saturation, brightness or HDR, so its
+stream is washed out and always bright. The stream's points (never the Hue app's colours) pass through `Box`
+before they become DDP: gamma, saturation, brightness scale and a brightness CEILING, one set for SDR and one for
+HDR. The TV app sets them over HTTP on the LAN: GET/PUT http://<pi>:8098/box with the header X-Box-Token (see
+README.md). Off (the default) = the stream goes out untouched, exactly as before.
+Stdlib only."""
+import hmac, json, math, os, socket, ssl, sys, threading, time, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BOX_PORT = int(os.environ.get("HUE_STRIPS_BOX_PORT", "8098"))
+BOX_BIND = os.environ.get("HUE_STRIPS_BOX_BIND", "0.0.0.0")
+BOX_FILE = os.environ.get("HUE_STRIPS_BOX_FILE", os.path.join(HERE, "box-params.json"))
+BOX_TOKEN_FILE = os.environ.get("HUE_STRIPS_BOX_TOKEN_FILE", os.path.join(HERE, "box-token"))
+BOX_RECORD_FILE = os.environ.get("HUE_STRIPS_BOX_RECORD", os.path.join(HERE, "box-record.jsonl"))
+RECORD_MAX_BYTES = 20 * 1024 * 1024   # recording stops by itself when the file reaches this
+
+# One set of box adjustments: name -> (lowest, highest, default). All whole numbers.
+#   sat    saturation gain in % (100 = as sent, 0 = grey, 300 = three times as far from grey)
+#   bri    brightness scale in % (100 = as sent, up to 200 = twice as bright, clipped at full)
+#   cap    brightness CEILING in % of full: only colours above it are brought down to it, the rest stay
+#   gamma  gamma x 100 (100 = none; above 100 darkens the mid tones)
+#   black  black level removed first (0-60 of 255): the grey the box adds under HDR goes back to black (0 = none)
+#   r o y g c b m   saturation per colour in % (red, orange, yellow, green, cyan, blue, magenta), on top of sat
+SET_KEYS = {"sat": (0, 300, 100), "bri": (0, 200, 100), "cap": (1, 100, 100), "gamma": (50, 300, 100),
+            "black": (0, 60, 0), "r": (0, 300, 100), "o": (0, 300, 100), "y": (0, 300, 100), "g": (0, 300, 100),
+            "c": (0, 300, 100), "b": (0, 300, 100), "m": (0, 300, 100)}
+HUE_KEYS = ("r", "o", "y", "g", "c", "b", "m")
+HUE_ANCHORS = (0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 300.0)   # degrees of the seven colours above
+TV_IP = os.environ.get("HUE_STRIPS_TV_IP", "192.168.1.130")
+STRIP_GAMMA = 2.2      # the boards' gamma: a factor on the colour values dims the light by factor ** 2.2
+# Brightness in light (owner 2026-12-11: the box brightness, the set's brightness and the picture level together took
+# the strips to zero). The three are one dimmer: box (0-200 -> 0-1) x set bri x picture level, in LIGHT, like the
+# Philips lights, never under minLevel %. The box already scaled the values it sent, so that is undone first.
+MIN_LEVEL = (0, 50, 10)
+LIVE_HOLD_S = 10.0     # a live scale older than this is dropped (the TV app stopped): back to 100 %
+LIVE_TAU_S = 0.4       # the live scale glides to its new value with this time constant (no visible steps)
+
+
+def default_params():
+    one = {k: v[2] for k, v in SET_KEYS.items()}
+    return {"enabled": False, "active": "sdr", "followBox": False, "lightBri": True, "minLevel": MIN_LEVEL[2],
+            "sdr": dict(one), "hdr": dict(one)}
+
+
+def merge_params(cur, body):
+    """A PUT body laid over the current params -> (new params, live or None, error or None). Partial bodies are fine;
+    an unknown key or a value outside its range refuses the whole body (nothing is applied)."""
+    if not isinstance(body, dict):
+        return None, None, "body: a JSON object"
+    new = {"enabled": cur["enabled"], "active": cur["active"], "followBox": cur.get("followBox", False),
+           "lightBri": cur.get("lightBri", True), "minLevel": cur.get("minLevel", MIN_LEVEL[2]),
+           "sdr": dict(cur["sdr"]), "hdr": dict(cur["hdr"])}
+    live = None
+    for k, v in body.items():
+        if k == "enabled":
+            if not isinstance(v, bool):
+                return None, None, "enabled: true or false"
+            new["enabled"] = v
+        elif k == "lightBri":
+            if not isinstance(v, bool):
+                return None, None, "lightBri: true or false"
+            new["lightBri"] = v
+        elif k == "minLevel":
+            if isinstance(v, bool) or not isinstance(v, int) or v < MIN_LEVEL[0] or v > MIN_LEVEL[1]:
+                return None, None, "minLevel: a whole number from %d to %d" % MIN_LEVEL[:2]
+            new["minLevel"] = v
+        elif k == "followBox":
+            if not isinstance(v, bool):
+                return None, None, "followBox: true or false"
+            new["followBox"] = v
+        elif k == "active":
+            if v not in ("sdr", "hdr"):
+                return None, None, "active: sdr or hdr"
+            new["active"] = v
+        elif k in ("sdr", "hdr"):
+            if not isinstance(v, dict):
+                return None, None, k + ": a JSON object"
+            for kk, vv in v.items():
+                if kk not in SET_KEYS:
+                    return None, None, k + "." + str(kk) + ": unknown"
+                lo, hi, _ = SET_KEYS[kk]
+                if isinstance(vv, bool) or not isinstance(vv, int) or vv < lo or vv > hi:
+                    return None, None, "%s.%s: a whole number from %d to %d" % (k, kk, lo, hi)
+                new[k][kk] = vv
+        elif k == "live":
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > 100:
+                return None, None, "live: a whole number from 0 to 100"
+            live = v
+        else:
+            return None, None, str(k) + ": unknown"
+    return new, live, None
+
+
+def gamma_lut(gamma_x100):
+    """256-entry table for one channel, or None when the gamma is 1 (nothing to do)."""
+    if gamma_x100 == 100:
+        return None
+    g = gamma_x100 / 100.0
+    return [int(255.0 * (v / 255.0) ** g + 0.5) for v in range(256)]
+
+
+def hue_weight(r, g, b, hues):
+    """The per-colour saturation (in %) for this colour's hue, blended between the two nearest of the seven."""
+    mx, mn = max(r, g, b), min(r, g, b)
+    if mx == mn:
+        return 100.0
+    d = float(mx - mn)
+    if mx == r:
+        h = ((g - b) / d) % 6.0
+    elif mx == g:
+        h = (b - r) / d + 2.0
+    else:
+        h = (r - g) / d + 4.0
+    h *= 60.0
+    for i in range(7):
+        a0, a1 = HUE_ANCHORS[i], (HUE_ANCHORS[i + 1] if i < 6 else 360.0)
+        if a0 <= h < a1:
+            t = (h - a0) / (a1 - a0)
+            return hues[i] * (1.0 - t) + hues[(i + 1) % 7] * t
+    return float(hues[0])
+
+
+def adjust_point(r, g, b, lut, sat, k, cap, black=0, hues=None):
+    """One stream colour through the box adjustments, in this order:
+    gamma (per channel) -> saturation -> brightness scale -> ceiling.
+    Saturation moves the two lower channels away from (or towards) the brightest one, so the colour's brightness
+    (its brightest channel) and hue stay. The scale multiplies all three. The ceiling `cap` (0-255) only touches a
+    colour whose brightest channel is above it: that colour is scaled down to the ceiling, hue kept; darker colours
+    pass unchanged ("a ceiling, not lowering everything")."""
+    if black:
+        f = 255.0 / (255 - black)
+        r, g, b = (min(255, int(max(0, c - black) * f + 0.5)) for c in (r, g, b))
+    if lut is not None:
+        r, g, b = lut[r], lut[g], lut[b]
+    if hues is not None:
+        sat = sat * hue_weight(r, g, b, hues) / 100.0
+    m = r if r > g else g
+    if b > m:
+        m = b
+    if m == 0:
+        return 0, 0, 0
+    if sat != 1.0:
+        r = m - (m - r) * sat
+        g = m - (m - g) * sat
+        b = m - (m - b) * sat
+        if r < 0: r = 0
+        if g < 0: g = 0
+        if b < 0: b = 0
+    top = m * k
+    if top > cap:
+        k = cap / m
+    return min(255, int(r * k + 0.5)), min(255, int(g * k + 0.5)), min(255, int(b * k + 0.5))
+
+
+class Box:
+    """The box params, what they come to for the active set, and the cost of applying them."""
+
+    def __init__(self, path=None):
+        self.path = path
+        self.lock = threading.Lock()
+        self.params = default_params()
+        self.live_target, self.live_now, self.live_at, self.live_t = 100.0, 100.0, 0.0, 0.0
+        self.cost_avg_us, self.cost_max_us, self.frames = 0.0, 0.0, 0
+        self.saved_error = ""
+        self.rec_path, self.rec_file, self.rec_bytes, self.rec_note = None, None, 0, ""
+        self.rec_lock = threading.Lock()
+        self._derive()
+        if path:
+            self.load()
+
+    def _derive(self):
+        s = self.params[self.params["active"]]
+        self._lut = gamma_lut(s["gamma"])
+        self._sat = s["sat"] / 100.0
+        self._k = s["bri"] / 100.0
+        self._cap = s["cap"] * 255.0 / 100.0
+        self._black = s.get("black", 0)
+        hv = [s.get(k, 100) for k in HUE_KEYS]
+        self._hues = None if all(v == 100 for v in hv) else hv
+
+    def load(self):
+        try:
+            with open(self.path) as f:
+                new, _, err = merge_params(default_params(), json.load(f))
+            if err is None:
+                self.params = new
+                self._derive()
+            else:
+                self.saved_error = "saved params ignored: " + err
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            self.saved_error = "saved params ignored: " + str(e)
+
+    def save(self):
+        if not self.path:
+            return
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.params, f)
+            os.replace(tmp, self.path)
+            self.saved_error = ""
+        except OSError as e:
+            self.saved_error = "not saved: " + str(e)
+
+    def record(self, on, path=None):
+        """The record switch: every incoming box frame is appended to a JSONL file ({"t", "light", "ch"}) until
+        switched off or the file reaches RECORD_MAX_BYTES."""
+        with self.rec_lock:
+            if self.rec_file:
+                self.rec_file.close()
+                self.rec_file = None
+            if not on:
+                self.rec_note = ""
+                return None
+            self.rec_path = path or self.rec_path or BOX_RECORD_FILE
+            try:
+                self.rec_file = open(self.rec_path, "a")
+                self.rec_bytes = self.rec_file.tell()
+            except OSError as e:
+                self.rec_file = None
+                return "record: " + str(e)
+            self.rec_note = ""
+            return None
+
+    def record_frame(self, name, points, t=None):
+        if not self.rec_file:
+            return
+        with self.rec_lock:
+            if not self.rec_file:
+                return
+            if self.rec_bytes >= RECORD_MAX_BYTES:
+                self.rec_file.close()
+                self.rec_file, self.rec_note = None, "stopped: the file is full (%d MB)" % (RECORD_MAX_BYTES >> 20)
+                return
+            line = json.dumps({"t": round(time.time() if t is None else t, 3), "light": name, "ch": points},
+                              separators=(",", ":")) + "\n"
+            self.rec_file.write(line)
+            self.rec_bytes += len(line)
+
+    def put(self, body, now=None):
+        """Applies a PUT body; returns the refusal or None. Only a real change of the kept params is written to disk
+        (the live scale never is: the TV sends it several times a second)."""
+        now = time.monotonic() if now is None else now
+        rec = None
+        if isinstance(body, dict) and "record" in body:
+            body = dict(body)
+            rec = body.pop("record")
+            if not isinstance(rec, bool):
+                return "record: true or false"
+        with self.lock:
+            new, live, err = merge_params(self.params, body)
+            if err:
+                return err
+            if new != self.params:
+                self.params = new
+                self._derive()
+                self.save()
+            if live is not None:
+                self.live_target, self.live_at = float(live), now
+        return self.record(rec) if rec is not None else None
+
+    def _live(self, now):
+        """The live scale now (0-1): glides towards the target; a target nobody refreshed for LIVE_HOLD_S is dropped."""
+        if self.live_target != 100.0 and now - self.live_at > LIVE_HOLD_S:
+            self.live_target = 100.0
+        dt = now - self.live_t
+        self.live_t = now
+        d = self.live_target - self.live_now
+        if d:
+            if dt <= 0 or abs(d) < 0.05:
+                if abs(d) < 0.05:
+                    self.live_now = self.live_target
+            else:
+                self.live_now += d * (1.0 - math.exp(-dt / LIVE_TAU_S)) if dt < 5 else d
+        return self.live_now / 100.0
+
+    def dimmer(self, live):
+        """-> (factor on the values, the light in %, the box's own scale or None). Old way (lightBri off): set bri x
+        picture level on the values (the boards' gamma turns 40 % into 13 % light). Caller holds the lock."""
+        if not self.params.get("lightBri", True):
+            return self._k * live, round((self._k * live) ** STRIP_GAMMA * 100), None
+        b = SYNCBOX.snapshot().get("brightness")
+        kb = min(1.0, max(0.02, b / 200.0)) if isinstance(b, (int, float)) and b > 0 else 1.0
+        light = max(kb * self._k * live, self.params.get("minLevel", MIN_LEVEL[2]) / 100.0)
+        return light ** (1.0 / STRIP_GAMMA) / kb, round(light * 100), round(kb * 100)
+
+    def apply(self, points, now=None):
+        """The stream's points -> the points to show, or None when the box adjustments are off (show them as sent)."""
+        if not self.params["enabled"]:
+            return None
+        t0 = time.perf_counter_ns()
+        with self.lock:
+            k = self.dimmer(self._live(time.monotonic() if now is None else now))[0]
+            lut, sat, cap, black, hues = self._lut, self._sat, self._cap, self._black, self._hues
+        out = [adjust_point(p[0], p[1], p[2], lut, sat, k, cap, black, hues) for p in points]
+        us = (time.perf_counter_ns() - t0) / 1000.0
+        self.frames += 1
+        self.cost_avg_us += (us - self.cost_avg_us) / min(self.frames, 200)
+        if us > self.cost_max_us:
+            self.cost_max_us = us
+        return out
+
+    def status(self, strips, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            params = json.loads(json.dumps(self.params))
+            live = round(self.live_now)
+            _f, light, boxpct = self.dimmer(self.live_now / 100.0)
+        rows = []
+        for st in strips:
+            with st.lock:
+                on = now - st.stream_at <= 2
+                rows.append({"name": st.name, "board": st.board[0], "streaming": on,
+                             "fpsIn": st.rate_in.fps(now) if on else 0.0, "fpsOut": st.rate_out.fps(now) if on else 0.0,
+                             "in": [list(p) for p in st.points[:st.seen]],
+                             "out": [list(p) for p in (st.out or st.points)[:st.seen]]})
+        return {"params": params, "syncbox": SYNCBOX.snapshot(),
+                "status": {"streaming": any(r["streaming"] for r in rows), "live": live,
+                           "light": {"pct": light, "box": boxpct, "set": round(self._k * 100), "picture": live,
+                                     "min": params.get("minLevel", MIN_LEVEL[2])},
+                           "costUs": {"avg": round(self.cost_avg_us, 1), "max": round(self.cost_max_us, 1)},
+                           "frames": self.frames, "error": self.saved_error,
+                           "record": {"on": self.rec_file is not None, "bytes": self.rec_bytes, "file": self.rec_path or "",
+                                      "note": self.rec_note},
+                           "strips": rows}}
+
+
+SYNCBOX_URL = os.environ.get("HUE_STRIPS_SYNCBOX_URL", "https://192.168.1.121/api/v1")
+SYNCBOX_TOKEN_FILE = os.environ.get("HUE_STRIPS_SYNCBOX_TOKEN_FILE", os.path.join(HERE, "syncbox-token.json"))
+
+
+def parse_specs(spec):
+    """'3840 x 2160 @ 60000 - HDR' -> {"width", "height", "fps", "format"}; format is the text after the dash."""
+    out = {"width": 0, "height": 0, "fps": 0.0, "format": ""}
+    try:
+        size, _, rest = (spec or "").partition("@")
+        w, _, h = size.partition("x")
+        rate, _, fmt = rest.partition("-")
+        out.update(width=int(w), height=int(h), fps=round(int(rate) / 1000.0, 2), format=fmt.strip())
+    except ValueError:
+        out["format"] = (spec or "").rpartition("-")[2].strip()
+    return out
+
+
+class SyncBox:
+    """Reads the Hue Sync Box's own local API every few seconds (read-only): what comes in on HDMI (size, rate,
+    SDR / HDR...), the input, the sync mode and intensity, its brightness. With the box params' followBox on, the
+    active set follows the box's content format (HDR anything -> "hdr", else "sdr")."""
+
+    def __init__(self, url=None, token_file=None, every=30.0):  # was 2 s; slowed 2026-12-12 (box drops the stream under frequent polls?)
+        self.url, self.token_file, self.every = url or SYNCBOX_URL, token_file or SYNCBOX_TOKEN_FILE, every
+        self.lock = threading.Lock()
+        self.info = {"ok": False, "error": "not read yet", "at": 0}
+        self._ctx = ssl.create_default_context(); self._ctx.check_hostname = False; self._ctx.verify_mode = ssl.CERT_NONE
+
+    def token(self):
+        try:
+            with open(self.token_file) as f:
+                return json.load(f).get("accessToken", "")
+        except (OSError, ValueError):
+            return ""
+
+    def read_once(self):
+        t = self.token()
+        if not t:
+            return {"ok": False, "error": "no Sync Box token (" + self.token_file + ")", "at": time.time()}
+        try:
+            req = urllib.request.Request(self.url, headers={"Authorization": "Bearer " + t})
+            d = json.load(urllib.request.urlopen(req, timeout=4, context=self._ctx))
+        except Exception as e:   # the box is off, busy or unreachable: keep the last values, say why
+            return {"ok": False, "error": str(e)[:120], "at": time.time()}
+        h, e, dev = d.get("hdmi") or {}, d.get("execution") or {}, d.get("device") or {}
+        src = e.get("hdmiSource", "")
+        spec = h.get("contentSpecs", "")
+        return {"ok": True, "error": "", "at": time.time(),
+                "contentSpecs": spec, "content": parse_specs(spec),
+                "input": src, "inputName": (h.get(src) or {}).get("name", src),
+                "inputs": {k: {"name": v.get("name", ""), "status": v.get("status", "")} for k, v in h.items() if k.startswith("input") and isinstance(v, dict)},
+                "videoSyncSupported": h.get("videoSyncSupported"), "syncActive": e.get("syncActive"),
+                "mode": e.get("mode", ""), "intensity": (e.get(e.get("mode", "")) or {}).get("intensity", ""),
+                "brightness": e.get("brightness"), "hdmiActive": e.get("hdmiActive"),
+                "name": dev.get("name", ""), "firmware": dev.get("firmwareVersion", "")}
+
+    def snapshot(self):
+        with self.lock:
+            return dict(self.info)
+
+    def loop(self, box):
+        while True:
+            new = self.read_once()
+            with self.lock:
+                if new["ok"] or not self.info.get("ok"):
+                    self.info = new
+                else:   # keep the last good reading, mark it stale
+                    self.info = dict(self.info, ok=False, error=new["error"])
+            if new["ok"] and box.params.get("followBox"):
+                want = "hdr" if "HDR" in new["content"]["format"].upper() or "HLG" in new["content"]["format"].upper() \
+                    or "DOLBY" in new["content"]["format"].upper() else "sdr"
+                if box.params["active"] != want:
+                    box.put({"active": want})
+            time.sleep(self.every)
+
+
+SYNCBOX = SyncBox()
+
+
+class Rate:
+    """Events per second over the last full second or so."""
+
+    def __init__(self):
+        self.n, self.t0, self.last = 0, None, 0.0
+
+    def tick(self, now, n=1):
+        if self.t0 is None:
+            self.t0 = now
+        self.n += n
+        if now - self.t0 >= 1.0:
+            self.last, self.n, self.t0 = self.n / (now - self.t0), 0, now
+
+    def fps(self, now):
+        if self.t0 is None or now - self.t0 > 3.0:   # nothing counted for a while: stopped
+            return 0.0
+        return round(self.last, 1)
+
+
+BOX = Box()
+
+
+def ranges(n, chans):
+    m = [-1] * n
+    for ch, rs in chans.items():
+        for a, b in rs:
+            for led in range(a, b + 1):
+                m[led - 1] = ch
+    return m
+
+
+# Owner's final backlight channel ranges (1-based LEDs): 1 TL, 2 T, 3 TR, 4 R, 5 BR, 6 B, 7 BL, 8 L
+BACK_CH = ranges(117, {1: [(47, 61)], 2: [(29, 46)], 3: [(15, 28)], 4: [(6, 14)], 5: [(1, 5), (108, 117)],
+                       6: [(89, 107)], 7: [(73, 88)], 8: [(62, 72)]})
+# The backlight light has 8 points placed exactly where the 8 channels sit (point i = channel i+1).
+WALL_CH = ranges(158, {0: [(1, 69)], 1: [(70, 100)], 2: [(101, 157)]})
+
+
+class Strip:
+    def __init__(self, name, model, port, board, npoints, led_map, gradient_leds=0, total_leds=0):
+        self.name, self.model, self.port, self.board, self.n = name, model, port, board, npoints
+        self.gradient_leds, self.total_leds = gradient_leds, total_leds   # >0: smooth gradient over these LEDs
+        self.seen = npoints             # points in the last stream packet (the app decides: 1..3)
+        self.led_map = led_map          # per LED: list of point indexes to average, or []
+        self.points = [[0, 0, 0] for _ in range(npoints)]
+        self.out = None                 # the stream's points after the box adjustments (None: show self.points)
+        self.rate_in, self.rate_out = Rate(), Rate()
+        self.state = {"on": False, "bri": 254, "xy": [0.3127, 0.329], "ct": 366, "colormode": "xy"}
+        self.seq = 0
+        self.lock = threading.Lock()
+        self.stream_at = 0.0
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def push(self):
+        if self.gradient_leds:
+            return self.push_gradient()
+        points = self.out or self.points
+        px = bytearray(3 * len(self.led_map))
+        for i, pts in enumerate(self.led_map):
+            if pts:
+                c = [sum(points[p][k] for p in pts) // len(pts) for k in range(3)]
+                px[3 * i:3 * i + 3] = bytes(c)
+        self.seq = (self.seq + 1) & 0x0F or 1
+        hdr = bytes([0x41, self.seq, 0x01, 0x01, 0, 0, 0, 0, (len(px) >> 8) & 0xFF, len(px) & 0xFF])
+        try:
+            self.sock.sendto(hdr + px, self.board)
+        except OSError:
+            pass
+
+    def push_gradient(self):
+        k, n = max(1, min(self.seen, self.n)), self.gradient_leds
+        points = self.out or self.points
+        px = bytearray(3 * self.total_leds)
+        for i in range(n):
+            f = (i / (n - 1)) * (k - 1) if k > 1 else 0.0
+            a = int(f); b = min(a + 1, k - 1); w = f - a
+            pa, pb = points[a], points[b]
+            px[3 * i:3 * i + 3] = bytes(int(pa[j] * (1 - w) + pb[j] * w + 0.5) for j in range(3))
+        self.seq = (self.seq + 1) & 0x0F or 1
+        hdr = bytes([0x41, self.seq, 0x01, 0x01, 0, 0, 0, 0, (len(px) >> 8) & 0xFF, len(px) & 0xFF])
+        try:
+            self.sock.sendto(hdr + px, self.board)
+        except OSError:
+            pass
+
+    def from_state(self):
+        self.seen = self.n
+        self.out = None                 # the Hue app's own colours are never adjusted
+        s = self.state
+        if not s.get("on"):
+            self.points = [[0, 0, 0] for _ in range(self.n)]
+        elif s.get("gradient"):
+            g = s["gradient"]
+            self.points = [list(xy_rgb(g[i * len(g) // self.n][0], g[i * len(g) // self.n][1], s["bri"]))
+                           for i in range(self.n)]
+        else:
+            if s.get("colormode") == "ct":
+                rgb = ct_rgb(s.get("ct", 366), s["bri"])
+            else:
+                rgb = xy_rgb(s["xy"][0], s["xy"][1], s["bri"])
+            self.points = [list(rgb) for _ in range(self.n)]
+        self.push()
+
+
+def xy_rgb(x, y, bri):
+    """Hue xy + bri -> 8-bit RGB (full-colour at max channel, then scaled by brightness)."""
+    y = max(y, 1e-6)
+    X, Y, Z = x / y, 1.0, (1 - x - y) / y
+    r = X * 1.656492 - Y * 0.354851 - Z * 0.255038
+    g = -X * 0.707196 + Y * 1.655397 + Z * 0.036152
+    b = X * 0.051713 - Y * 0.121364 + Z * 1.011530
+    r, g, b = max(r, 0), max(g, 0), max(b, 0)
+    m = max(r, g, b, 1e-6)
+    r, g, b = r / m, g / m, b / m
+    f = lambda v: 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+    s = max(0, min(254, bri)) / 254.0
+    return tuple(int(min(1.0, f(v)) * 255 * s) for v in (r, g, b))
+
+
+def ct_rgb(mired, bri):
+    k = 1e6 / max(mired, 1) / 100
+    r = 255 if k <= 66 else 329.7 * (k - 60) ** -0.1332
+    g = 99.47 * __import__("math").log(k) - 161.1 if k <= 66 else 288.1 * (k - 60) ** -0.0755
+    b = 255 if k >= 66 else (0 if k <= 19 else 138.5 * __import__("math").log(k - 10) - 305.0)
+    s = bri / 254.0
+    return tuple(int(max(0, min(255, v)) * s) for v in (r, g, b))
+
+
+STRIPS = [
+    Strip("TV backlight", "LCX004", 2101, ("192.168.1.246", 4048), 8,
+          [[c - 1] if c >= 1 else [] for c in BACK_CH]),
+    Strip("Wall light", "LCX004", 2102, ("192.168.1.245", 4048), 3,
+          [[c] if c >= 0 else [] for c in WALL_CH]),
+]
+
+
+def on_stream(st, d, now, box=None, drained=0):
+    """One stream packet [point, r, g, b]... for this strip: keep the points, adjust them, send the DDP frame."""
+    box = BOX if box is None else box
+    with st.lock:
+        st.seen = max(1, len(d) // 4)
+        for i in range(0, len(d) - 3, 4):
+            p = d[i]
+            if p < st.n:
+                st.points[p] = [d[i + 1], d[i + 2], d[i + 3]]
+        st.stream_at = now
+        box.record_frame(st.name, st.points[:st.seen])
+        st.out = box.apply(st.points, now)
+        st.rate_in.tick(now, 1 + drained)
+        st.rate_out.tick(now)
+        st.push()
+
+
+def udp_loop(st):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", st.port))
+    while True:
+        d, _ = s.recvfrom(1024)
+        # diyHue replays a backlog of frames back-to-back (~0.5 ms apart): wait 2 ms, keep only the newest
+        s.settimeout(0.002)
+        drained = 0
+        try:
+            while True:
+                d, _ = s.recvfrom(1024)
+                drained += 1
+        except socket.timeout:
+            pass
+        s.settimeout(None)
+        on_stream(st, d, time.monotonic(), drained=drained)
+
+
+def make_handler(st):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send(self, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            p = self.path.split("?")[0]
+            if p == "/detect":
+                self.send({"name": st.name, "lights": 1, "protocol": "native_multi", "modelid": st.model,
+                           "version": 1.0, "type": "hue-strips", "mac": "02:00:00:00:%02x:%02x" % (st.port >> 8, st.port & 255)})
+            elif p == "/state":
+                self.send(st.state)
+            else:
+                self.send({"ok": True})
+
+        def do_PUT(self):
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                body = {}
+            data = body.get("1") or body.get(1) or next(iter(body.values()), {}) if body else {}
+            with st.lock:
+                for k in ("on", "bri", "ct"):
+                    if k in data:
+                        st.state[k] = data[k]
+                if "xy" in data:
+                    st.state["xy"], st.state["colormode"] = data["xy"], "xy"
+                    st.state.pop("gradient", None)
+                if "ct" in data:
+                    st.state["colormode"] = "ct"
+                    st.state.pop("gradient", None)
+                pts = (data.get("gradient") or {}).get("points") if isinstance(data.get("gradient"), dict) else None
+                if pts:
+                    st.state["gradient"] = [[p["color"]["xy"]["x"], p["color"]["xy"]["y"]] for p in pts]
+                if time.monotonic() - st.stream_at > 2:   # never fight a running stream
+                    st.from_state()
+            self.send({"success": True})
+
+        do_POST = do_PUT
+    return H
+
+
+def read_token(path=None):
+    """The shared token: HUE_STRIPS_BOX_TOKEN, else the first line of the token file; "" when neither is set."""
+    t = os.environ.get("HUE_STRIPS_BOX_TOKEN", "")
+    if t:
+        return t.strip()
+    try:
+        with open(path or BOX_TOKEN_FILE) as f:
+            return f.readline().strip()
+    except OSError:
+        return ""
+
+
+DIYHUE_LOCAL = "http://127.0.0.1"   # requests from the bridge host itself need no API key
+DIYHUE_CONFIG = "/opt/hue-emulator/config/config.yaml"
+PC_KEEPALIVE_S = 4                   # the Hue Sync desktop app drops a quiet event stream after ~15 s
+
+
+def diyhue_keepalive():
+    """diyHue's event-stream keepalive in seconds (15 = stock), None when diyHue does not answer."""
+    # diyHue's API leaves this key out of /config, so read its saved config (the switch saves it at once)
+    try:
+        with urllib.request.urlopen(DIYHUE_LOCAL + "/api/local/config", timeout=1.0) as r:
+            r.read()
+    except Exception:
+        return None
+    try:
+        with open(DIYHUE_CONFIG) as f:
+            for line in f:
+                if line.startswith("eventstream_keepalive:"):
+                    return int(line.split(":", 1)[1].strip().strip("'\""))
+    except (OSError, ValueError):
+        pass
+    return 15
+
+
+def set_diyhue_keepalive(on):
+    """Switch the fast keepalive on/off in diyHue and save its config at once (diyHue itself saves hourly)."""
+    body = json.dumps({"eventstream_keepalive": PC_KEEPALIVE_S if on else 15}).encode()
+    req = urllib.request.Request(DIYHUE_LOCAL + "/api/local/config", data=body, method="PUT",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=2.0) as r:
+        r.read()
+    with urllib.request.urlopen(DIYHUE_LOCAL + "/save", timeout=5.0) as r:
+        r.read()
+
+
+def make_box_handler(box, strips, token):
+    """GET /box -> {"params", "status"}; PUT /box (JSON, partial is fine) -> the same after the change.
+    Every request needs the header X-Box-Token."""
+    class B(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b)
+
+        def page(self):
+            try:
+                with open(os.path.join(HERE, "page.html"), "rb") as f:
+                    b = f.read()
+                # owner 2026-12-11: no password on the LAN page; the page gets the token filled in
+                b = b.replace(b"__BOX_TOKEN__", token.encode())
+            except OSError:
+                b = b"page.html missing"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b)
+
+        def allowed(self):
+            got = self.headers.get("X-Box-Token", "")
+            if not hmac.compare_digest(got.encode(), token.encode()):
+                self.reply(401, {"error": "wrong or missing X-Box-Token"})
+                return False
+            if self.path.split("?")[0] != "/box":
+                self.reply(404, {"error": "not found"})
+                return False
+            return True
+
+        def do_GET(self):
+            if self.path.split("?")[0] in ("/", "/ui"):   # the page itself holds no data; its calls need the token
+                return self.page()
+            if self.allowed():
+                self.reply(200, self.full())
+
+        def full(self):
+            st = box.status(strips)
+            st["bridge"] = {"keepalive": diyhue_keepalive()}
+            return st
+
+        def do_PUT(self):
+            if not self.allowed():
+                return
+            try:
+                n = int(self.headers.get("Content-Length", 0) or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > 4096:
+                self.reply(413, {"error": "body: at most 4096 bytes"})
+                return
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                self.reply(400, {"error": "body: not JSON"})
+                return
+            # owner 2026-12-11: the SDR/HDR values belong to this page; the TV app only switches on/off, picks the set
+            # and sends the picture level, so values it carries are dropped here
+            if isinstance(body, dict) and self.client_address[0] == TV_IP:
+                body = {k: v for k, v in body.items() if k not in ("sdr", "hdr")}
+            if isinstance(body, dict) and "pcKeepalive" in body:
+                on = body.pop("pcKeepalive")
+                if not isinstance(on, bool):
+                    self.reply(400, {"error": "pcKeepalive: true or false"})
+                    return
+                try:
+                    set_diyhue_keepalive(on)
+                except Exception as e:
+                    self.reply(502, {"error": "diyHue did not take it: " + str(e)})
+                    return
+            err = box.put(body) if body else None
+            if err:
+                self.reply(400, {"error": err})
+            else:
+                self.reply(200, self.full())
+    return B
+
+
+def start_box_server(box, strips, token, bind=None, port=None):
+    """The box endpoint on the LAN; None (and a line on stderr) when no token is set: never open without one."""
+    if not token:
+        print("box endpoint off: no token (HUE_STRIPS_BOX_TOKEN or " + BOX_TOKEN_FILE + ")", file=sys.stderr)
+        return None
+    srv = ThreadingHTTPServer((BOX_BIND if bind is None else bind, BOX_PORT if port is None else port),
+                              make_box_handler(box, strips, token))
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+if __name__ == "__main__":
+    BOX.path = BOX_FILE
+    BOX.load()
+    for st in STRIPS:
+        threading.Thread(target=udp_loop, args=(st,), daemon=True).start()
+        srv = ThreadingHTTPServer(("127.0.0.1", st.port), make_handler(st))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=SYNCBOX.loop, args=(BOX,), daemon=True).start()
+    try:
+        start_box_server(BOX, STRIPS, read_token())
+    except OSError as e:      # the port is taken: the strips still work, only the box params are out of reach
+        print("box endpoint off: " + str(e), file=sys.stderr)
+    while True:
+        time.sleep(3600)

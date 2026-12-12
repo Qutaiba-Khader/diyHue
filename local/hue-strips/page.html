@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hue Strips</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0d12;--card:#151821;--line:#232838;--tile:#1c2030;--btn:#242a3c;--btnline:#2c3246;--fg:#e8eaf0;--mut:#9aa0b2;--acc:#7fe0c8;--accbg:#12302a;--bad:#ef6b6b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+main{max-width:560px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right)) 40px max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:16px}
+h1,h2,.num{font-family:'Space Grotesk',Inter,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 4px 0}
+h1{margin:0;font-size:26px;font-weight:700}
+.sub{font-size:13px;color:var(--mut)}
+.pill{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:18px;background:var(--tile);color:var(--mut);font-size:14px;font-weight:600;white-space:nowrap}
+.pill.on{background:var(--accbg);color:var(--acc)}
+.dot{width:8px;height:8px;border-radius:4px;background:currentColor}
+section{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:14px}
+section.hdr{background:#1d1730;border-color:#3b2a52}
+.cap{margin:0;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+h2{margin:0;font-size:20px;font-weight:700}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center}.mini.acc{background:var(--accbg)}.mini.acc span,.mini.acc b{color:var(--acc)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tile{background:var(--tile);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.tile b{font-size:17px;font-weight:600;overflow-wrap:anywhere}
+.tile span{font-size:12px;color:var(--mut)}
+.mini{background:#0f1219;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.mini span{font-size:11px;color:var(--mut)}.mini b{font-size:15px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sw{width:60px;height:36px;flex:none;border-radius:18px;border:0;padding:3px;display:flex;align-items:center;justify-content:flex-start;background:var(--btnline);cursor:pointer}
+.sw i{width:30px;height:30px;border-radius:15px;background:var(--mut);display:block}
+.sw[aria-pressed=true]{justify-content:flex-end;background:var(--acc)}
+.sw[aria-pressed=true] i{background:var(--bg)}
+.tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;background:#0f1219;border-radius:16px;padding:6px}
+.tabs button{height:56px;border-radius:12px;border:0;font:700 17px Inter,sans-serif;background:transparent;color:#c9cdd9;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.tabs button small{font-size:11px;font-weight:600;visibility:hidden}
+.tabs button.use small{visibility:visible}
+.tabs button[aria-pressed=true]{background:var(--acc);color:var(--bg)}
+.step{background:var(--tile);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.step .top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.step .top b{font-size:15px;font-weight:600}.step .top span{font-size:12px;color:var(--mut);text-align:right}
+.ctl{display:flex;align-items:center;gap:10px}
+.pm{width:56px;height:56px;flex:none;border-radius:16px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);display:flex;align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation}
+.pm.s{width:48px;height:48px;border-radius:12px}
+.pm:active{background:#2f3650}
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.num{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.bar{width:100%;height:6px;border-radius:3px;background:var(--btnline);overflow:hidden}.bar i{display:block;height:100%;border-radius:3px;background:var(--acc)}
+.hue{display:flex;align-items:center;gap:10px;min-height:56px;background:var(--tile);border-radius:14px;padding:6px 6px 6px 12px}
+.hue .d{width:18px;height:18px;flex:none;border-radius:9px}
+.hue .n{flex:1;font-size:15px;font-weight:500;min-width:0}
+.hue .v{width:48px;text-align:center;font-family:'Space Grotesk',Inter,sans-serif;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.ghost{height:52px;border-radius:14px;border:1px solid var(--btnline);background:var(--card);color:var(--fg);font:600 15px Inter,sans-serif;cursor:pointer}
+.note{margin:0;font-size:13px;line-height:1.5;color:var(--mut)}
+.out{background:var(--tile);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.out .rate{font-size:13px;color:var(--acc);font-variant-numeric:tabular-nums}
+.sws{display:flex;gap:4px}.sws span{flex:1;height:24px;border-radius:6px}
+.lbl{font-size:12px;color:var(--mut)}
+#msg{font-size:13px;color:var(--mut);min-height:18px;text-align:center}
+#msg.bad{color:var(--bad)}
+</style></head><body>
+<main>
+<header>
+ <div style="display:flex;flex-direction:column;gap:2px"><h1>Hue Strips</h1><span class="sub" id="upd">diyHue bridge · Pi</span></div>
+ <span class="pill" id="syncPill"><span class="dot" aria-hidden="true"></span><span id="syncTxt">…</span></span>
+</header>
+
+<section id="now" aria-labelledby="nowT">
+ <div class="row">
+  <div style="display:flex;flex-direction:column;gap:2px"><span class="cap" id="nowT">Now</span><span class="num" id="nowSet" style="font-size:30px">–</span></div>
+  <span class="pill on" id="nowWhy">–</span>
+ </div>
+ <div class="grid3">
+  <div class="mini"><span>Signal</span><b id="sbSig">–</b></div>
+  <div class="mini"><span>Picture level</span><b id="lvl">–</b></div>
+  <div class="mini"><span>Input</span><b id="sbIn">–</b></div>
+ </div>
+ <div style="display:flex;flex-direction:column;gap:6px">
+  <span class="lbl">From the box</span><div class="sws" id="before" aria-hidden="true"></div>
+  <span class="lbl">To the lights</span><div class="sws" id="after" aria-hidden="true"></div>
+ </div>
+</section>
+
+<section aria-label="Switches">
+ <div class="row"><b style="font-size:16px">Adjust the box colours</b>
+  <button class="sw" id="en" type="button" aria-pressed="false" aria-label="Adjust the box colours"><i></i></button></div>
+ <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">Set follows the Sync Box's HDR</b><span class="sub">The TV app can pick the set too (its Sync Box card)</span></div>
+  <button class="sw" id="fb" type="button" aria-pressed="false" aria-label="Set follows the Sync Box HDR"><i></i></button></div>
+ <div class="tabs" role="group" aria-label="Set to edit">
+  <button type="button" data-edit="sdr">SDR<small>in use</small></button>
+  <button type="button" data-edit="hdr">HDR<small>in use</small></button>
+ </div>
+ <button class="ghost" id="useBtn" type="button" hidden>Use this set now</button>
+</section>
+
+<section aria-labelledby="wholeT">
+ <h2 id="wholeT">– · whole picture</h2>
+ <div id="steps" style="display:flex;flex-direction:column;gap:12px"></div>
+</section>
+
+<section aria-labelledby="hueT">
+ <div style="display:flex;flex-direction:column;gap:2px"><h2 id="hueT">– · each colour</h2><span class="sub">How rich each colour is. 100 = as the box sends it.</span></div>
+ <div id="hues" style="display:flex;flex-direction:column;gap:10px"></div>
+</section>
+
+<section aria-labelledby="lbT">
+ <h2 id="lbT">Strip brightness</h2>
+ <div class="grid4">
+  <div class="mini"><span>Box</span><b id="lbBox">–</b></div>
+  <div class="mini"><span>Set</span><b id="lbSet">–</b></div>
+  <div class="mini"><span>Picture</span><b id="lbPic">–</b></div>
+  <div class="mini acc"><span>Light</span><b id="lbOut">–</b></div>
+ </div>
+ <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">Dim like the Philips lights</b><span class="sub">Off = the old way: 30 % on the box slider gave 7 % light</span></div>
+  <button class="sw" id="lb" type="button" aria-pressed="false" aria-label="Dim like the Philips lights"><i></i></button></div>
+ <div class="hue"><span class="n">Lowest brightness<br><span class="sub">never darker than this</span></span>
+  <button class="pm s" type="button" id="minD" aria-label="Lowest brightness down"></button><span class="v" id="minV" style="width:60px">–</span>
+  <button class="pm s" type="button" id="minU" aria-label="Lowest brightness up"></button></div>
+</section>
+
+<div class="grid2">
+ <button class="ghost" id="copy" type="button">Copy</button>
+ <button class="ghost" id="reset" type="button">Reset</button>
+</div>
+<p class="note" style="padding:0 4px">Order: black level, gamma, each colour, saturation, brightness, ceiling. Applied to our strips and to the Philips lights. Picture level and the HDR set can come from the TV app (its Sync Box card has the switches).</p>
+
+<section aria-labelledby="brT">
+ <h2 id="brT">Bridge</h2>
+ <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">Keep the Hue Sync PC app connected</b><span class="sub" id="kaNote">–</span></div>
+  <button class="sw" id="ka" type="button" aria-pressed="false" aria-label="Keep the Hue Sync PC app connected"><i></i></button></div>
+</section>
+
+<section aria-labelledby="outT">
+ <h2 class="cap" id="outT">Where the colours go</h2>
+ <div id="outs" style="display:flex;flex-direction:column;gap:12px"></div>
+ <div class="row"><span class="lbl">Cost per frame</span><span class="lbl" id="cost">–</span></div>
+</section>
+
+<section>
+ <div class="row">
+  <div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">Record every box frame</b><span class="sub" id="recinfo">Off</span></div>
+  <button class="sw" id="rec" type="button" aria-pressed="false" aria-label="Record every box frame"><i></i></button>
+ </div>
+</section>
+<div id="msg" role="status"></div>
+</main>
+<script>
+const tok='__BOX_TOKEN__';
+const KEYS=[['black','Black level','removes the grey the box adds in HDR · 0 = none',0,60,2],['gamma','Gamma','100 = none · higher = darker mid tones',50,300,5],['sat','Saturation','100 = as sent',0,300,5],['bri','Brightness','100 = as sent · up to 200',0,200,5],['cap','Ceiling','100 = no ceiling',1,100,5]];
+const HUES=[['r','Red','#e5484d'],['o','Orange','#f08a3c'],['y','Yellow','#e9c53a'],['g','Green','#46a758'],['c','Cyan','#3cb4c8'],['b','Blue','#3e7be0'],['m','Magenta','#c44fc9']];
+const $=id=>document.getElementById(id);
+let P=null,busy=false,pending=null,timer=null,edit=null;
+const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="${d}"/></svg>`,MINUS=ic('M5 12h14'),PLUS=ic('M5 12h14M12 5v14');
+$('minD').innerHTML=MINUS;$('minU').innerHTML=PLUS;
+$('steps').innerHTML=KEYS.map(([k,l,h])=>`<div class="step"><div class="top"><b>${l}</b><span>${h}</span></div><div class="ctl"><button class="pm" type="button" data-k="${k}" data-d="-1" aria-label="${l} down">${MINUS}</button><div class="mid"><span class="num" id="v-${k}">–</span><div class="bar" aria-hidden="true"><i id="b-${k}" style="width:0"></i></div></div><button class="pm" type="button" data-k="${k}" data-d="1" aria-label="${l} up">${PLUS}</button></div></div>`).join('');
+$('hues').innerHTML=HUES.map(([k,n,c])=>`<div class="hue"><span class="d" style="background:${c}" aria-hidden="true"></span><span class="n">${n}</span><button class="pm s" type="button" data-k="${k}" data-d="-1" aria-label="${n} less">${MINUS}</button><span class="v" id="v-${k}">–</span><button class="pm s" type="button" data-k="${k}" data-d="1" aria-label="${n} more">${PLUS}</button></div>`).join('');
+async function api(body){const r=await fetch('/box',{method:body?'PUT':'GET',headers:{'X-Box-Token':tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+function say(t,bad){const m=$('msg');m.textContent=t||'';m.className=bad?'bad':''}
+async function put(b){busy=true;try{show(await api(b));say('Saved')}catch(e){say(e.message,true)}busy=false}
+function def(k){return KEYS.find(x=>x[0]===k)||[k,'','',0,300,5]}
+function cur(k){return (pending&&pending[edit]&&pending[edit][k]!=null)?pending[edit][k]:P.params[edit][k]??(k==='black'?0:100)}
+function bump(k,d){if(!P)return;const D=def(k),v=Math.max(D[3],Math.min(D[4],cur(k)+d*D[5]));
+ pending=pending||{};pending[edit]=Object.assign(pending[edit]||{},{[k]:v});drawVal(k,v);
+ clearTimeout(timer);timer=setTimeout(()=>{const b=pending;pending=null;put(b)},350)}
+function drawVal(k,v){$('v-'+k).textContent=v;const b=$('b-'+k);if(b){const D=def(k);b.style.width=Math.round((v-D[3])/(D[4]-D[3])*100)+'%'}}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P)return;
+ if(b.dataset.k)bump(b.dataset.k,+b.dataset.d);
+ else if(b.dataset.edit){edit=b.dataset.edit;show(P)}
+ else if(b.id==='useBtn')put({active:edit});
+ else if(b.id==='lb')put({lightBri:!(P.params.lightBri??true)});
+ else if(b.id==='minD'||b.id==='minU')put({minLevel:Math.max(0,Math.min(50,(P.params.minLevel??10)+(b.id==='minU'?5:-5)))});
+ else if(b.id==='en')put({enabled:!P.params.enabled});
+ else if(b.id==='fb')put({followBox:!P.params.followBox});
+ else if(b.id==='rec')put({record:!P.status.record.on});
+ else if(b.id==='ka'){const k=(P.bridge||{}).keepalive;if(k!=null)put({pcKeepalive:k>=15})}
+ else if(b.id==='copy'){const o=edit==='sdr'?'hdr':'sdr';put({[edit]:Object.assign({},P.params[o])})}
+ else if(b.id==='reset'){const z={};KEYS.forEach(x=>z[x[0]]=x[0]==='black'?0:100);HUES.forEach(x=>z[x[0]]=100);put({[edit]:z})}});
+function sws(cs){return (cs||[]).map(c=>`<span style="background:rgb(${c[0]},${c[1]},${c[2]})"></span>`).join('')}
+function show(j){P=j;const p=j.params,s=j.syncbox||{},st=j.status||{};if(!edit)edit=p.active;
+ $('en').setAttribute('aria-pressed',!!p.enabled);$('fb').setAttribute('aria-pressed',!!p.followBox);$('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
+ document.querySelectorAll('[data-edit]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.edit===edit);b.className=b.dataset.edit===p.active?'use':''});
+ $('useBtn').hidden=edit===p.active;$('useBtn').textContent='Use '+edit.toUpperCase()+' now';
+ const E=edit.toUpperCase();$('wholeT').textContent=E+' · whole picture';$('hueT').textContent=E+' · each colour';
+ $('copy').textContent='Copy '+(edit==='sdr'?'HDR':'SDR')+' → '+E;$('reset').textContent='Reset '+E;
+ if(!pending){KEYS.forEach(d=>drawVal(d[0],cur(d[0])));HUES.forEach(d=>drawVal(d[0],cur(d[0])))}
+ $('now').className=p.active==='hdr'?'hdr':'';
+ $('nowSet').textContent=p.enabled?p.active.toUpperCase()+' set':'Off';
+ $('nowWhy').textContent=!p.enabled?'colours as sent':p.followBox?'follows the Sync Box':'picked by the TV or here';
+ const c=s.content||{},fmt=(c.format||'').toUpperCase();
+ $('sbSig').textContent=c.width?(fmt||'–'):'nothing';$('sbIn').textContent=s.inputName||s.input||'–';
+ $('lvl').textContent=(st.live??100)+' %';
+ const L=st.light||{};$('lbBox').textContent=L.box!=null?L.box+' %':'–';$('lbSet').textContent=(L.set??'–')+' %';$('lbPic').textContent=(L.picture??'–')+' %';$('lbOut').textContent=(L.pct??'–')+' %';
+ $('lb').setAttribute('aria-pressed',p.lightBri!==false);$('minV').textContent=(p.minLevel??10)+' %';
+ const on=!!s.syncActive;$('syncPill').className='pill'+(on?' on':'');$('syncTxt').textContent=s.ok===false?'Box not answering':(on?'Sync on':'Sync off');
+ const first=(st.strips||[]).find(x=>x.streaming)||(st.strips||[])[0];$('before').innerHTML=sws(first&&first.in);$('after').innerHTML=sws(first&&first.out);
+ $('outs').innerHTML=(st.strips||[]).map(x=>`<div class="out"><div class="row"><b>${x.name}</b><span class="rate">${x.streaming?Math.round(x.fpsOut)+'/s':'idle'}</span></div><span class="lbl">from the box</span><div class="sws" aria-hidden="true">${sws(x.in)}</div><span class="lbl">to the strip</span><div class="sws" aria-hidden="true">${sws(x.out)}</div></div>`).join('')+
+  `<div class="out"><div class="row"><b>Philips lights (Hue Bridge Pro)</b><span class="rate">via diyHue</span></div><span class="lbl">5 lights · 10 channels · same colours as above</span></div>`;
+ const ka=(j.bridge||{}).keepalive;$('ka').setAttribute('aria-pressed',ka!=null&&ka<15);$('ka').disabled=ka==null;
+ $('kaNote').textContent=ka==null?'diyHue not answering':ka<15?'On: a signal every '+ka+' s':'Off: every 15 s, like stock diyHue';
+ $('cost').textContent=st.costUs?st.costUs.avg+' µs':'–';
+ $('recinfo').textContent=st.record&&st.record.on?Math.round(st.record.bytes/1024)+' KB recorded':'Off';
+ $('upd').textContent='diyHue bridge · updated '+new Date().toLocaleTimeString()}
+async function load(){if(busy||pending)return;try{show(await api())}catch(e){say(e.message,true)}}
+load();setInterval(load,1000);
+</script></body></html>
