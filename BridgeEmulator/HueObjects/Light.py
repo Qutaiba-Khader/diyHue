@@ -481,6 +481,8 @@ class Light():
                 "length": 1,
                 "start": 0
             }]
+        if self.protocol == "hue" and "segments" in self.protocol_cfg:  # as read from the real bridge
+            result["segments"].update(self.protocol_cfg["segments"])
         result["type"] = "entertainment"
         return result
 

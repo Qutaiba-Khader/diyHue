@@ -185,7 +185,12 @@ class EntertainmentConfiguration():
 
                 loops = 1
                 gradientStrip = False
-                if light().modelid in ["LCX001", "LCX002", "LCX003"]:
+                # A mirror of a real bridge's light has one channel per channel of that
+                # light in the real area, at the positions read from the real bridge.
+                mirrored = light().protocol == "hue" and len(self.locations[light()]) > 1
+                if mirrored:
+                    loops = len(self.locations[light()])
+                elif light().modelid in ["LCX001", "LCX002", "LCX003"]:
                     loops = len(gradienStripPositions)
                 elif light().modelid in ["915005987201", "LCX004", "LCX006"]:
                     loops = len(self.locations[light()])
@@ -202,7 +207,10 @@ class EntertainmentConfiguration():
                             }
                         ]
                     }
-                    if light().modelid in ["LCX001", "LCX002", "LCX003"]:
+                    if mirrored:
+                        loc = self.locations[light()][x]
+                        channel["position"] = {"x": loc["x"], "y": loc["y"], "z": loc["z"]}
+                    elif light().modelid in ["LCX001", "LCX002", "LCX003"]:
                         channel["position"] = {"x": gradienStripPositions[x]["x"],
                                                "y": gradienStripPositions[x]["y"], "z": gradienStripPositions[x]["z"]}
                     elif light().modelid in ["915005987201", "LCX004", "LCX006"]:

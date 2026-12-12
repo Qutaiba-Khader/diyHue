@@ -179,6 +179,9 @@ def update_light_ip(lightObj: Light.Light, light: Dict) -> None:
         lightObj.protocol_cfg.update({
             "bri_range": light["protocol_cfg"]["bri_range"]
         })
+    if light["protocol"] == "hue" and hue.apply_model(lightObj, light["modelid"], light["protocol_cfg"]):
+        configManager.bridgeConfig.mark_dirty("lights")
+        lightObj.genStreamEvent(lightObj.getV2Api())
     logging.info(f"Update IP/config for light {light['name']}")
 
 def is_light_matching(lightObj: Light.Light, light: Dict) -> bool:
@@ -205,7 +208,9 @@ def is_light_matching(lightObj: Light.Light, light: Dict) -> bool:
         return (lightObj.protocol_cfg["mac"] == light["protocol_cfg"]["mac"] and
                 lightObj.modelid == light["modelid"] and
                 lightObj.name == light["name"])
-    if protocol in ["hue", "hue_bl", "deconz"]:
+    if protocol == "hue":  # the model may differ: update_light_ip brings a gradient light up to date
+        return lightObj.protocol_cfg["uniqueid"] == light["protocol_cfg"]["uniqueid"]
+    if protocol in ["hue_bl", "deconz"]:
         return lightObj.protocol_cfg["uniqueid"] == light["protocol_cfg"]["uniqueid"] and lightObj.modelid == light["modelid"]
     if protocol == "wled":
         return (lightObj.protocol_cfg["mac"] == light["protocol_cfg"]["mac"] and
