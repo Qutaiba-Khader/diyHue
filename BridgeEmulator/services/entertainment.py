@@ -508,7 +508,11 @@ def _entertainmentService(group, user, session):
                         elif operation == 2:
                             c.command("set_rgb", [(r * 65536) + (g * 256) + b, "smooth", 200])
                     elif proto == "hue" and int(light.protocol_cfg["id"]) in hueGroupLights:
-                        hueGroupLights[int(light.protocol_cfg["id"])] = [r, g, b]
+                        # 16 bit per colour, as the real bridge takes it
+                        if colorspace == entertainment_stream.COLORSPACE_RGB:
+                            hueGroupLights[int(light.protocol_cfg["id"])] = [c1, c2, c3]
+                        else:
+                            hueGroupLights[int(light.protocol_cfg["id"])] = [int(v) * 257 for v in (r, g, b)]
                     elif light not in non_UDP_lights:
                         non_UDP_lights.append(light)
 
@@ -799,12 +803,14 @@ class HueConnection(object):
                 0,        #Zero
               ]
         for id in lights:
-            r, g, b = lights[id]
+            if len(lights[id]) < 3:  # no colour for this light yet
+                continue
+            r, g, b = (max(0, min(65535, int(v))) for v in lights[id][:3])
             msg.extend([    0,      #Type: Light
-                            0, id,  #Light id (v1-type), 16 Bit
-                            r, r,   #Red (or X) as 16 (2 * 8) bit value
-                            g, g,   #Green (or Y)
-                            b, b,   #Blue (or Brightness)
+                            id >> 8, id & 255,  #Light id (v1-type), 16 Bit
+                            r >> 8, r & 255,    #Red (or X), 16 Bit
+                            g >> 8, g & 255,    #Green (or Y)
+                            b >> 8, b & 255,    #Blue (or Brightness)
                             ])
         arr.extend(msg)
         logging.debug("Outgoing data to other Hue Bridge: " + arr.hex(','))
