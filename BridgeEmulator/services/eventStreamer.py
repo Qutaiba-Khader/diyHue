@@ -1,4 +1,5 @@
 import logManager
+import configManager
 from flask import Response, Blueprint, request
 import json
 import queue
@@ -12,6 +13,15 @@ stream = Blueprint('stream', __name__)
 # Without events a comment line keeps the connection open and lets a dead
 # client be noticed (the write fails and the generator is closed).
 KEEPALIVE_INTERVAL = 15
+
+def keepalive_interval():
+    """Seconds between keepalive comments: config "eventstream_keepalive" (1-60), else 15.
+    Some clients (the Hue Sync desktop app) drop the stream when it is quiet for 15 s; 4 keeps them connected."""
+    try:
+        v = int(configManager.bridgeConfig.yaml_config["config"].get("eventstream_keepalive", KEEPALIVE_INTERVAL))
+    except (TypeError, ValueError, KeyError):
+        return KEEPALIVE_INTERVAL
+    return min(60, max(1, v))
 
 @stream.route('/eventstream/clip/v2', strict_slashes=False)
 def streamV2Events():
@@ -28,7 +38,7 @@ def streamV2Events():
             second, index = 0, 0
             while True:
                 try:
-                    message = events.get(timeout=KEEPALIVE_INTERVAL)
+                    message = events.get(timeout=keepalive_interval())
                 except queue.Empty:
                     yield ": keepalive\n\n"
                     continue

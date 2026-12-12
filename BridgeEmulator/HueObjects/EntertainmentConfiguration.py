@@ -205,6 +205,9 @@ class EntertainmentConfiguration():
                     if light().modelid in ["LCX001", "LCX002", "LCX003"]:
                         channel["position"] = {"x": gradienStripPositions[x]["x"],
                                                "y": gradienStripPositions[x]["y"], "z": gradienStripPositions[x]["z"]}
+                    elif light().modelid in ["915005987201", "LCX004", "LCX006"] and light().protocol_cfg.get("type") == "hue-strips" and x < len(self.locations[light()]):
+                        loc = self.locations[light()][x]
+                        channel["position"] = {"x": loc["x"], "y": loc["y"], "z": loc["z"]}
                     elif light().modelid in ["915005987201", "LCX004", "LCX006"]:
                         if x == 0:
                             channel["position"] = {"x": self.locations[light(

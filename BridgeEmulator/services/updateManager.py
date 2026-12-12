@@ -201,6 +201,10 @@ def githubInstall() -> None:
     """
     Install updates from GitHub if they are ready to be installed.
     """
+    # local patch 2026-12-12: never self-update. This copy carries local patches (HTTPS handshake, strips,
+    # box colours, Pro forwarding) that an update overwrites; the 2026-12-12 14:00 auto-install broke the bridge.
+    logging.info("githubInstall blocked: self-update is disabled on this bridge (local patches)")
+    return
     if bridgeConfig["config"]["swupdate2"]["state"] in ["allreadytoinstall", "anyreadytoinstall"]:
         # The script calls /save and /restart, which need a web login unless the
         # request comes from the bridge host itself: give it the local address.

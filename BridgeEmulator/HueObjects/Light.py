@@ -306,7 +306,12 @@ class Light():
                     "fire"
                 ]
             }
-            result["gradient"] = {"points": self.state["gradient"]["points"],
+            # local patch 2026-12-11: the stream leaves state["gradient"] as a plain list of xy pairs; v2 wants
+            # {"points": [{"color": {"xy": {"x", "y"}}}]} - a list used to crash GET /clip/v2/resource/light (apps hang).
+            _g = self.state.get("gradient", {"points": []})
+            if isinstance(_g, list):
+                _g = {"points": [{"color": {"xy": {"x": p[0], "y": p[1]}}} for p in _g if isinstance(p, (list, tuple)) and len(p) >= 2]}
+            result["gradient"] = {"points": _g.get("points", []),
                                   "points_capable": self.protocol_cfg["points_capable"]}
 
         # color lights only

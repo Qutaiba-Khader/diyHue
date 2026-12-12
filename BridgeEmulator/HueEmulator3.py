@@ -117,7 +117,13 @@ app.register_blueprint(error_pages)
 app.register_blueprint(stream)
 
 def runHttps(BIND_IP, HOST_HTTPS_PORT, CONFIG_PATH):
-    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    # local patch 2026-12-11: do the TLS handshake in each connection's own thread, not in accept().
+    # A client that vanishes mid-handshake used to block the whole HTTPS port forever (Sync Box -> "disconnected").
+    class _LazyHandshakeContext(ssl.SSLContext):
+        def wrap_socket(self, sock, *a, **kw):
+            kw["do_handshake_on_connect"] = False
+            return super().wrap_socket(sock, *a, **kw)
+    ctx = _LazyHandshakeContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=CONFIG_PATH + "/cert.pem")
     ctx.options |= ssl.OP_CIPHER_SERVER_PREFERENCE
     ctx.set_ciphers('ECDHE-ECDSA-AES128-GCM-SHA256')

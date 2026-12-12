@@ -1,3 +1,5 @@
+import urllib3
+urllib3.disable_warnings()
 import json
 import logManager
 import requests
@@ -5,7 +7,7 @@ import requests
 logging = logManager.logger.get_logger(__name__)
 
 def set_light(light, data):
-    url = "http://" + light.protocol_cfg["ip"] + "/api/" + light.protocol_cfg["hueUser"] + "/lights/" + light.protocol_cfg["id"] + "/state"
+    url = "https://" + light.protocol_cfg["ip"] + "/api/" + light.protocol_cfg["hueUser"] + "/lights/" + light.protocol_cfg["id"] + "/state"
     payload = {}
     payload.update(data)
     color = {}
@@ -22,19 +24,19 @@ def set_light(light, data):
         color["sat"] = payload["sat"]
         del(payload["sat"])
     if len(payload) != 0:
-        requests.put(url, json=payload, timeout=3)
+        requests.put(url, json=payload, timeout=3, verify=False)
     if len(color) != 0:
-        requests.put(url, json=color, timeout=3)
+        requests.put(url, json=color, timeout=3, verify=False)
 
 def get_light_state(light):
-    state = requests.get("http://" + light.protocol_cfg["ip"] + "/api/" + light.protocol_cfg["hueUser"] + "/lights/" + light.protocol_cfg["id"], timeout=3)
+    state = requests.get("https://" + light.protocol_cfg["ip"] + "/api/" + light.protocol_cfg["hueUser"] + "/lights/" + light.protocol_cfg["id"], timeout=3, verify=False)
     return state.json()["state"]
 
 def discover(detectedLights, credentials):
     if "hueUser" in credentials and len(credentials["hueUser"]) > 32:
         logging.debug("hue: <discover> invoked!")
         try:
-            response = requests.get("http://" + credentials["ip"] + "/api/" + credentials["hueUser"] + "/lights", timeout=3)
+            response = requests.get("https://" + credentials["ip"] + "/api/" + credentials["hueUser"] + "/lights", timeout=3, verify=False)
             if response.status_code == 200:
                 logging.debug(response.text)
                 lights = json.loads(response.text)
