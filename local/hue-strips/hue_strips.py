@@ -467,6 +467,7 @@ class Rate:
 
 
 BOX = Box()
+STARTED_AT = time.monotonic()   # this program's start (GET /box "uptimeS")
 
 
 def ranges(n, chans):
@@ -978,6 +979,7 @@ def make_box_handler(box, strips, token):
             st["tvtype"] = tv_content_type()      # None: nothing fresh from the TV app
             st["tvgate"] = tv_type_gate()         # the tile that decides now (differs from tvtype when "unknown")
             st["tvAnswering"] = tv_spec() is not None
+            st["uptimeS"] = round(time.monotonic() - STARTED_AT, 1)   # diyHue keeps its last spec only while this is small
             st["philipsBri"] = philips_bri_factor()
             st["boardPct"] = BOARD_BRI["pct"]
             return st

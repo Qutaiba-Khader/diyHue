@@ -143,6 +143,33 @@ class UnreachableBridgeTests(unittest.TestCase):
         self.assertEqual(relay.sent[-1][7], [0.0, 255.0, 0.0])
         self.assertEqual(relay.disconnects, 1)
 
+    def test_mirror_outside_the_real_area_gets_rest_from_the_worker_not_the_frame_loop(self):
+        outside = self.add_light("hue", {"ip": REAL_BRIDGE, "hueUser": "real-user", "id": "8"}, "LCT015")
+        plan = {"ip": REAL_BRIDGE, "group": 3, "lights": [7], "v2": None}    # light 8 is not in the real area
+        FakeRelay.accept = True
+        sent = []
+
+        def slow_frames():
+            end = time.monotonic() + 2
+            while time.monotonic() < end and not sent:
+                time.sleep(0.005)
+                yield v2_frame([(0, 65535, 0, 0), (1, 0, 65535, 0), (2, 0, 0, 65535)])
+
+        with patch.object(entertainment.hue_protocol, "bridge_request",
+                          lambda method, ip, path, **k: sent.append((path, k["json"]))):
+            self.run_worker(slow_frames(), plan=lambda *a, **k: plan)
+        self.rest.assert_not_called()                       # never the blocking path
+        self.assertEqual(sent[0][0], "/api/real-user/lights/8/state")
+        self.assertTrue(sent[0][1]["on"])
+        self.assertNotIn(8, FakeRelay.made[0].sent[-1])     # the relay carries only the area's lights
+        self.assertEqual(outside.state["mode"], "homeautomation")
+
+    def test_no_rest_while_the_bridge_is_still_looked_for(self):
+        with patch.object(entertainment.hue_protocol, "bridge_request") as request:
+            self.run_worker([self.frame()] * 5, plan=lambda *a, **k: None)
+            time.sleep(0.1)
+        request.assert_not_called()
+
     def test_stream_end_during_a_retry_leaves_no_relay(self):
         session = {"hue": None}
         late = entertainment._LateHueForward(self.group, session, {}, {}, {})
@@ -192,37 +219,118 @@ class BoxSpecGraceTests(unittest.TestCase):
     SPEC = {"schema": 1, "mode": "sdr"}
 
     def box(self):
-        return entertainment._BoxColours()
+        b = entertainment._BoxColours()
+        b.take({"tvspec": self.SPEC, "tvtype": "sdr", "philipsBri": 0.5, "uptimeS": 500.0}, 100.0)
+        return b
 
     def test_spec_is_taken(self):
         b = self.box()
-        b.take({"tvspec": self.SPEC, "tvtype": "sdr", "philipsBri": 0.5}, 100.0)
         self.assertTrue(b.on)
         self.assertEqual((b.spec, b.bri), (self.SPEC, 0.5))
 
-    def test_hue_strips_restart_keeps_the_last_spec_for_the_grace_time(self):
+    def test_hue_strips_restart_keeps_the_last_spec_only_while_it_is_young(self):
         b = self.box()
-        b.take({"tvspec": self.SPEC, "tvtype": "sdr"}, 100.0)
-        b.take({"tvspec": None, "tvtype": None}, 103.0)     # hue-strips just restarted: nothing from the TV yet
+        b.take({"tvspec": None, "tvtype": None, "uptimeS": 1.2}, 103.0)    # just restarted: nothing from the TV yet
         self.assertTrue(b.on)
         self.assertEqual(b.spec, self.SPEC)
-        b.take({"tvspec": None, "tvtype": None}, 110.5)     # still nothing after the grace time: off
+        b.take({"tvspec": None, "tvtype": None, "uptimeS": 10.4}, 112.0)   # up 10 s and still nothing: off
         self.assertFalse(b.on)
         self.assertIsNone(b.spec)
 
+    def test_spec_expired_by_hue_strips_is_dropped_at_once(self):
+        b = self.box()                                                     # the TV app stopped answering (6 s there)
+        b.take({"tvspec": None, "tvtype": None, "uptimeS": 506.0}, 101.0)
+        self.assertFalse(b.on)
+        self.assertIsNone(b.spec)
+
+    def test_old_hue_strips_without_uptime_gets_no_grace(self):
+        b = self.box()
+        b.take({"tvspec": None, "tvtype": None}, 101.0)
+        self.assertFalse(b.on)
+
     def test_tile_switched_off_is_off_at_once(self):
         b = self.box()
-        b.take({"tvspec": self.SPEC, "tvtype": "sdr"}, 100.0)
-        b.take({"tvspec": None, "tvtype": "sdr"}, 101.0)
+        b.take({"tvspec": None, "tvtype": "sdr", "uptimeS": 2.0}, 101.0)
         self.assertFalse(b.on)
 
     def test_nothing_at_start_is_off(self):
-        b = self.box()
-        b.take({"tvspec": None, "tvtype": None}, 5.0)
+        b = entertainment._BoxColours()
+        b.take({"tvspec": None, "tvtype": None, "uptimeS": 1.0}, 5.0)
         self.assertFalse(b.on)
 
     def test_hue_strips_is_not_imported(self):
         self.assertNotIn("hue_strips", sys.modules)
+
+
+class RestWorkerTests(unittest.TestCase):
+    """A mirrored light outside the real area: REST from the worker, never from the frame loop."""
+
+    def light(self, lid="9", ip=REAL_BRIDGE):
+        return SimpleNamespace(id_v1=lid, protocol_cfg={"ip": ip, "hueUser": "u", "id": lid},
+                               state={"on": True, "bri": 100, "xy": [0.3, 0.3]})
+
+    def worker(self):
+        w = entertainment._HueRestWorker()
+        w._thread = object()          # no thread: the test drives step() with its own clock
+        return w
+
+    def test_newest_value_wins_and_the_rate_is_limited(self):
+        w, light, calls = self.worker(), self.light(), []
+        with patch.object(entertainment.hue_protocol, "bridge_request", lambda *a, **k: calls.append((a, k))):
+            for i in range(60):                      # one second of frames
+                light.state["bri"] = 100 + i
+                w.put(light)
+                w.step(10.0 + i / 60.0)
+        self.assertIn(len(calls), (4, 5))            # about 4-5 a second, not 60
+        self.assertEqual(calls[0][0][:2], ("put", REAL_BRIDGE))
+        self.assertEqual(calls[0][0][2], "/api/u/lights/9/state")
+        self.assertEqual(calls[-1][1]["timeout"], (0.5, 1.0))
+        self.assertGreater(calls[-1][1]["json"]["bri"], 150)   # a late value, never a queue of old ones
+        self.assertEqual(len(w._pending), 1)                   # only the newest waits
+
+    def test_unchanged_state_is_not_sent_again_and_black_is_off(self):
+        w, light, calls = self.worker(), self.light(), []
+        with patch.object(entertainment.hue_protocol, "bridge_request", lambda *a, **k: calls.append(k["json"])):
+            for t in (1.0, 2.0, 3.0):
+                w.put(light)
+                w.step(t)
+            light.state["on"] = False
+            w.put(light)
+            w.step(4.0)
+        self.assertEqual(calls, [{"on": True, "bri": 100, "xy": [0.3, 0.3], "transitiontime": 2},
+                                 {"on": False, "transitiontime": 2}])
+
+    def test_dead_bridge_is_left_alone_for_the_backoff_and_put_never_waits(self):
+        w, light, calls = self.worker(), self.light(), []
+
+        def dead(*a, **k):
+            calls.append(1)
+            raise OSError("no route")
+
+        with patch.object(entertainment.hue_protocol, "bridge_request", dead):
+            t0 = time.monotonic()
+            for i in range(300):                     # five seconds of frames
+                light.state["bri"] = 1 + i % 200
+                w.put(light)
+                w.step(20.0 + i / 60.0)
+            self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertEqual(len(calls), 1)              # one try, then 5 s of quiet
+
+    def test_put_starts_one_thread_that_sends_and_stops(self):
+        w, light, calls = entertainment._HueRestWorker(), self.light(), []
+        with patch.object(entertainment.hue_protocol, "bridge_request", lambda *a, **k: calls.append(1)):
+            t0 = time.monotonic()
+            for _ in range(100):
+                w.put(light)
+            self.assertLess(time.monotonic() - t0, 0.05)
+            thread = w._thread
+            end = time.monotonic() + 2
+            while not calls and time.monotonic() < end:
+                time.sleep(0.01)
+            w.stop()
+            thread.join(1)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(thread.is_alive())
 
 
 if __name__ == "__main__":

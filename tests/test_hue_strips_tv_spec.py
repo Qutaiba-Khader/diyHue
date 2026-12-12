@@ -127,6 +127,7 @@ class ContentTypeTests(unittest.TestCase):
         hs.TV_SPEC["at"] = __import__("time").monotonic()
         full = handler.full(None)
         self.assertEqual((full["tvtype"], full["tvgate"], full["tvAnswering"]), ("unknown", "hdr10", True))
+        self.assertTrue(0 <= full["uptimeS"] < 60)          # diyHue's grace is only for a young hue-strips
         hs.TV_SPEC["at"] -= 60
         full = handler.full(None)
         self.assertEqual((full["tvspec"], full["tvtype"], full["tvgate"], full["tvAnswering"]), (None, None, None, False))

@@ -349,6 +349,70 @@ class _LateHueForward:
             self._busy = False
 
 
+class _HueRestWorker:
+    """local patch 2026-12-13: a mirrored light that is NOT in the real bridge's entertainment area cannot ride the
+    DTLS relay. It used to get blocking REST requests inside the frame loop; dropping them left it dark. Now the
+    frame loop only leaves the light's newest state here (put: one pending value per light, the newest wins, never
+    waits) and this thread sends it: at most one request per light every MIN_GAP_S, short timeouts, unchanged
+    values skipped, and a bridge that does not answer is left alone for BACKOFF_S."""
+    MIN_GAP_S, BACKOFF_S, TIMEOUT, TICK_S = 0.22, 5.0, (0.5, 1.0), 0.02
+
+    def __init__(self):
+        self._pending, self._sent, self._tried_at, self._down_until = {}, {}, {}, {}
+        self._stopped, self._thread = False, None
+        self.requests = 0
+
+    def put(self, light):
+        """Frame loop: the light's state of this frame. Never blocks."""
+        state = light.state
+        self._pending[light.id_v1] = (light, bool(state.get("on")), state.get("bri"), list(state.get("xy") or []))
+        if self._thread is None and not self._stopped:
+            self._thread = _threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+
+    def stop(self):
+        self._stopped = True
+
+    def _loop(self):
+        while not self._stopped:
+            try:
+                self.step(time.monotonic())
+            except Exception as e:
+                logging.debug("hue rest worker: %s", e)
+            time.sleep(self.TICK_S)
+
+    def step(self, now):
+        """Send what is due. -> the number of requests made."""
+        made = 0
+        for key in list(self._pending):
+            if self._stopped:
+                break
+            if now - self._tried_at.get(key, -1e9) < self.MIN_GAP_S:
+                continue
+            light, on, bri, xy = self._pending[key]
+            ip = light.protocol_cfg.get("ip")
+            if now < self._down_until.get(ip, 0.0):
+                continue
+            self._pending.pop(key, None)
+            body = {"on": False} if not on else {"on": True, "bri": max(1, min(254, int(bri or 1))), "xy": xy}
+            if not on or len(xy) != 2:
+                body.pop("xy", None)
+            if body == self._sent.get(key):
+                continue
+            self._tried_at[key] = now
+            try:
+                made += 1
+                self.requests += 1
+                hue_protocol.bridge_request("put", ip, "/api/" + light.protocol_cfg["hueUser"] + "/lights/"
+                                            + str(light.protocol_cfg["id"]) + "/state",
+                                            json=dict(body, transitiontime=2), timeout=self.TIMEOUT)
+                self._sent[key] = body
+            except Exception as e:
+                self._down_until[ip] = now + self.BACKOFF_S
+                logging.debug("hue rest worker: %s does not answer (%s)", ip, e)
+        return made
+
+
 def finish_entertainment(group, proc, hue_connection, snapshots):
     """Release this worker's stream, then apply the area's saved preference."""
     if proc is not None:
@@ -537,6 +601,7 @@ def _entertainmentService(group, user, session):
     logging.debug(lights_v2)
     h = None
     hueLate = None
+    hueRest = _HueRestWorker()   # mirrored lights outside the real area: REST from its own thread
     if hueGroup != -1:  # If we have found a hue Brige containing a suitable entertainment group for at least one Lamp, we connect to it
         h = HueConnection(hue_plan["ip"])
         h._srcPos, h._v2, h._areaName = hueLightPos, hue_plan["v2"], group.name
@@ -551,7 +616,7 @@ def _entertainmentService(group, user, session):
             logging.info("hue forward to %s: not connected at the stream start, trying again every 5 s", hue_plan["ip"])
     elif hueMirrors and (bridgeConfig["config"].get("hue") or {}).get("ip") and (bridgeConfig["config"].get("hue") or {}).get("hueUser"):
         hueLate = _LateHueForward(group, session, hueLightPos, hueChanPos, hueChanColours)
-        logging.info("hue forward: the real bridge is not ready, trying again every 5 s; its lights wait (no REST while streaming)")
+        logging.info("hue forward: the real bridge is not ready, trying again every 5 s; its lights wait")
 
     # Frame boundaries come from every message itself (HueStream magic and
     # length), not from a channel count fixed at the start: a client that
@@ -699,9 +764,11 @@ def _entertainmentService(group, user, session):
                         hueGroupLights[int(light.protocol_cfg["id"])] = fine
                         hueChanColours[(int(light.protocol_cfg["id"]), light_nr)] = fine
                     elif proto == "hue":
-                        # local patch 2026-12-13: a mirrored light is never sent over REST while streaming (a
-                        # blocking request per frame). Not in the real area (yet): this frame's colour is dropped.
-                        pass
+                        # local patch 2026-12-13: never a REST request from the frame loop (it blocked every frame).
+                        # A mirrored light outside the real area is sent by _HueRestWorker, a few times a second;
+                        # while the real bridge is still being looked for (hueLate) its lights wait for the relay.
+                        if hueLate is None:
+                            hueRest.put(light)
                     elif light not in non_UDP_lights:
                         non_UDP_lights.append(light)
 
@@ -756,6 +823,7 @@ def _entertainmentService(group, user, session):
     finally:
         if hueLate is not None:
             hueLate.stop()
+        hueRest.stop()
         for sender in wled_senders.values():
             sender.close()
         final = stats.snapshot()
@@ -945,11 +1013,11 @@ class YeelightConnection(object):
 # from the hue-strips page (http://<pi>:8098, GET /box): gamma -> saturation -> brightness (x live) -> ceiling.
 # Off on that page = colours pass as the box sent them.
 class _BoxColours:
-    SPEC_GRACE_S = 10.0   # how long the last TV formula is kept while hue-strips has no answer from the TV app
+    SPEC_GRACE_S = 10.0   # the last TV formula is kept while a hue-strips younger than this has nothing from the TV app
 
     def __init__(self):
         self.on, self._t = False, 0.0
-        self.spec, self.bri, self._busy, self._spec_at = None, None, False, 0.0
+        self.spec, self.bri, self._busy = None, None, False
         # local patch 2026-12-13: `from hue_strips import adjust_point` removed with apply() (no caller since the
         # TV app's own processing replaced the formula values); importing hue_strips also opened two UDP sockets
         # inside diyHue. Only the folder is needed, for tv_colour (apply_f).
@@ -982,14 +1050,16 @@ class _BoxColours:
     def take(self, d, now):
         """One GET /box answer. hue-strips sends the spec (the TV app's own colour processing) only while the
         playing type's tile is lit (owner 2026-12-12).
-        local patch 2026-12-13: no spec AND no type = hue-strips has nothing from the TV app (it just restarted, or
-        the TV app is quiet): the last spec is kept for SPEC_GRACE_S, so a hue-strips restart during a stream no
-        longer flashes the Philips lights to the raw colours for ~3 s. No spec WITH a type = that type's tile is
-        off: off at once, as before. (hue-strips itself drops a TV app that stopped answering after 6 s.)"""
+        local patch 2026-12-13: no spec and no type, from a hue-strips that itself started less than SPEC_GRACE_S ago
+        ("uptimeS"): it has not heard from the TV app yet, the last spec is kept, so a hue-strips restart during a
+        stream no longer flashes the Philips lights to the raw colours for ~3 s. Every other answer without a spec
+        (the tile is off, or hue-strips dropped a TV app that stopped answering for 6 s) is off at once."""
         spec = d.get("tvspec")
+        up = d.get("uptimeS")
         if spec is not None:
-            self.spec, self.on, self._spec_at = spec, True, now
-        elif d.get("tvtype") is None and self.spec is not None and now - self._spec_at <= self.SPEC_GRACE_S:
+            self.spec, self.on = spec, True
+        elif d.get("tvtype") is None and self.spec is not None and isinstance(up, (int, float)) \
+                and not isinstance(up, bool) and 0 <= up < self.SPEC_GRACE_S:
             pass
         else:
             self.spec, self.on = None, False
