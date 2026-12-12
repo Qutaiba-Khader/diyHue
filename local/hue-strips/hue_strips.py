@@ -693,15 +693,20 @@ BOARD_BRI = {"pct": None}
 def board_bri_loop():
     """Every 5 s: the boards' brightness (box model %, box_pct in their /config), the brightness of our strips."""
     while True:
+        answered = False
         for st in STRIPS:
             try:
                 with urllib.request.urlopen("http://%s/config" % st.board[0], timeout=3) as r:
                     c = json.load(r)
+                answered = True
                 if c.get("bright_model") == 1 and isinstance(c.get("box_pct"), (int, float)):
                     BOARD_BRI["pct"] = float(c["box_pct"])
                     break
             except Exception:
                 pass
+        else:
+            if answered:   # a board answered but none uses the box model: nothing to follow (offline: last kept)
+                BOARD_BRI["pct"] = None
         time.sleep(5)
 
 

@@ -896,7 +896,7 @@ class _BoxColours:
             self._ok = now
         except Exception:
             if now - getattr(self, "_ok", 0.0) > 5.0:   # one slow answer keeps the last state; hue-strips gone 5 s: off
-                self.on = False
+                self.on, self.bri = False, None
         finally:
             self._busy = False
     def apply_f(self, r, g, b):
