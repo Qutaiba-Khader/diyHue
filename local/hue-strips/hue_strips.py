@@ -13,9 +13,18 @@ stream is washed out and always bright. The stream's points (never the Hue app's
 before they become DDP: gamma, saturation, brightness scale and a brightness CEILING, one set for SDR and one for
 HDR. The TV app sets them over HTTP on the LAN: GET/PUT http://<pi>:8098/box with the header X-Box-Token (see
 README.md). Off (the default) = the stream goes out untouched, exactly as before.
+
+Colours for each type (2026-12-13): every content type (SDR, HDR10, HLG, HDR10+, HDR xbox) has its own values
+(tv_colour.TYPE_KEYS: colour strength, eight colours with strength and lean, warmth, keep white, brightness, faint
+light off, each Philips light), kept in colour-types.json and changed with PUT /box {"types": {type: {...}}}. The
+playing type's values go out inside the spec (tv_spec_now -> spec["type"]): our strips use them here (Box.apply),
+diyHue reads them once a second from GET /box ("tvspec") for the Philips lights. A type's switch ("on" = the old
+syncTypes) off = that type's colours go out as the box sent them.
 Stdlib only."""
-import hmac, json, math, os, socket, ssl, sys, threading, time, urllib.request
+import hmac, json, math, os, socket, ssl, sys, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import tv_colour
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOX_PORT = int(os.environ.get("HUE_STRIPS_BOX_PORT", "8098"))
@@ -24,6 +33,9 @@ BOX_FILE = os.environ.get("HUE_STRIPS_BOX_FILE", os.path.join(HERE, "box-params.
 BOX_TOKEN_FILE = os.environ.get("HUE_STRIPS_BOX_TOKEN_FILE", os.path.join(HERE, "box-token"))
 BOX_RECORD_FILE = os.environ.get("HUE_STRIPS_BOX_RECORD", os.path.join(HERE, "box-record.jsonl"))
 RECORD_MAX_BYTES = 20 * 1024 * 1024   # recording stops by itself when the file reaches this
+TYPES_FILE = os.environ.get("HUE_STRIPS_TYPES_FILE", os.path.join(HERE, "colour-types.json"))          # each type's values
+TYPES_TODAY_FILE = os.environ.get("HUE_STRIPS_TYPES_TODAY_FILE", os.path.join(HERE, "colour-types-today.json"))   # "Reset" goes back to these
+FRAME_FILE = os.environ.get("HUE_STRIPS_FRAME_FILE", "/run/diyhue-lastframe.json")   # diyHue: what the box sends, twice a second
 
 # One set of box adjustments: name -> (lowest, highest, default). All whole numbers.
 #   sat    saturation gain in % (100 = as sent, 0 = grey, 300 = three times as far from grey)
@@ -49,8 +61,148 @@ LIVE_TAU_S = 0.4       # the live scale glides to its new value with this time c
 
 # owner 2026-12-12: one tile per content type; a lit tile = the Sync Box colours follow the TV app's formula while that
 # type plays (the TV app's own type reading; the box reports HLG as SDR).
-SYNC_TYPES = ("sdr", "hdr10", "hlg", "hdr10plus", "dv")
+SYNC_TYPES = ("sdr", "hdr10", "hlg", "hdr10plus", "dv", "hdrxbox")   # hdrxbox: owner 2026-12-13, any HDR while the box input is the Xbox
 SYNC_TYPES_DEFAULT = {t: True for t in SYNC_TYPES}
+
+
+# ---- colours for each type (2026-12-13) ----
+TYPE_NAMES = ("sdr", "hdr10", "hlg", "hdr10plus", "hdrxbox")   # the types with their own values ("dv" uses hdr10's)
+# The Philips lights of the page's "Each light" -> their channels in the forward to the Hue Bridge Pro
+# (0 Top centre, 1-3 backlight left side, 4-6 backlight right side, 7 Bottom, 8 Left strip, 9 Right strip).
+PRO_CHANNELS = {"top": (0,), "bl": (1, 2, 3), "br": (4, 5, 6), "bot": (7,), "ls": (8,), "rs": (9,)}
+# The page's preview: side -> (the box's channel in the diyHue area "TV channels", the forward's channel)
+PREVIEW_SIDES = (("Left", 11, 8), ("Top", 12, 0), ("Right", 10, 9), ("Bottom", 1, 7))
+PREVIEW_SAMPLES = {"red": (200, 60, 40), "orange": (220, 130, 45), "skin": (190, 145, 120), "yellow": (215, 205, 60),
+                   "green": (60, 180, 70), "cyan": (60, 180, 185), "blue": (45, 70, 200), "purple": (160, 70, 200)}
+PREVIEW_LIVE_S = 3.0   # a box frame older than this is "the last picture", not a live one
+NEUTRAL_SPEC = {"schema": 1, "mode": "sdr", "hdrBoost": {"on": False},
+                "colour": {"contrastPct": 100, "gains": [1, 1, 1], "depthPct": 100, "depth7": [100] * 7, "gamutFit": True}}
+
+
+def builtin_today():
+    """The starting values when colour-types-today.json is missing: what the lights did on 2026-12-13 (colour
+    strength 170 % for the HDR types, warmth 5550 K with the white kept, HDR xbox red / orange / skin 170 %)."""
+    out = {}
+    for t in TYPE_NAMES:
+        v = tv_colour.neutral_type()
+        v.update(rich=100 if t == "sdr" else 170, warm=5550)
+        if t == "hdrxbox":
+            v.update(red=170, orange=170, skin=170)
+        out[t] = v
+    return out
+
+
+def check_types(body):
+    """The "types" part of a PUT -> ({type: {name: value}} to lay over the kept values, {type: on}, error or None).
+    A wrong type name, an unknown value name, text, NaN: the whole body is refused. A number outside its range is
+    brought to the range's end."""
+    if not isinstance(body, dict):
+        return None, None, "types: a JSON object {type: {name: value}}"
+    vals, ons = {}, {}
+    for t, one in body.items():
+        if t not in TYPE_NAMES:
+            return None, None, "types.%s: unknown type (%s)" % (t, ", ".join(TYPE_NAMES))
+        if not isinstance(one, dict):
+            return None, None, "types.%s: a JSON object" % t
+        out = {}
+        for k, v in one.items():
+            if k in ("on", "keepWhite"):
+                if not isinstance(v, bool):
+                    return None, None, "types.%s.%s: true or false" % (t, k)
+                if k == "on":
+                    ons[t] = v
+                else:
+                    out[k] = v
+            elif k in tv_colour.TYPE_KEYS:
+                n = tv_colour._whole(v)
+                if n is None:
+                    return None, None, "types.%s.%s: a number from %d to %d" % ((t, k) + tv_colour.TYPE_KEYS[k][:2])
+                out[k] = min(tv_colour.TYPE_KEYS[k][1], max(tv_colour.TYPE_KEYS[k][0], n))
+            else:
+                return None, None, "types.%s.%s: unknown" % (t, k)
+        if out:
+            vals[t] = out
+    return vals, ons, None
+
+
+class Types:
+    """Each content type's own values: kept in memory, saved to one small file (written whole, then renamed).
+    A file that is missing, cut short or holds rubbish never stops anything: every value that cannot be used falls
+    back to today's value for it (colour-types-today.json, else builtin_today)."""
+
+    def __init__(self, path=None, today_path=None):
+        self.path, self.today_path = path, today_path
+        self.lock = threading.Lock()
+        self.today = builtin_today()
+        self.values = {t: dict(v) for t, v in self.today.items()}
+        self.version = 0          # moves with every change (tv_spec_now builds the spec again)
+        self.error = ""
+
+    @staticmethod
+    def _read(path):
+        """-> (the file's {type: {...}} or {}, what went wrong or "")."""
+        if not path:
+            return {}, ""
+        try:
+            with open(path) as f:
+                d = json.load(f)
+        except FileNotFoundError:
+            return {}, ""
+        except (OSError, ValueError) as e:
+            return {}, "%s not usable (%s)" % (os.path.basename(path), str(e)[:80])
+        if not isinstance(d, dict):
+            return {}, "%s not usable (not an object)" % os.path.basename(path)
+        d = d.get("types", d)
+        return (d, "") if isinstance(d, dict) else ({}, "%s not usable (types: not an object)" % os.path.basename(path))
+
+    def load(self):
+        built = builtin_today()
+        td, e1 = self._read(self.today_path)
+        today = {t: tv_colour.clean_type(td.get(t), built[t]) for t in TYPE_NAMES}
+        sv, e2 = self._read(self.path)
+        values = {t: tv_colour.clean_type(sv.get(t), today[t]) for t in TYPE_NAMES}
+        with self.lock:
+            self.today, self.values = today, values
+            self.version += 1
+            self.error = "; ".join(x + ": today's values used" for x in (e1, e2) if x)
+
+    def save(self):
+        """-> what went wrong or "". Caller holds the lock."""
+        if not self.path:
+            return ""
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"types": self.values}, f, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+            self.error = ""
+        except OSError as e:
+            self.error = "not saved on the Pi (%s): the change works until the next restart" % str(e)[:80]
+        return self.error
+
+    def put(self, vals):
+        """Lays checked values (check_types) over the kept ones -> what went wrong with the saving, or ""."""
+        with self.lock:
+            new = {t: dict(v) for t, v in self.values.items()}
+            for t, one in vals.items():
+                new[t] = tv_colour.clean_type(one, new[t])
+            if new == self.values:
+                return ""
+            self.values = new
+            self.version += 1
+            return self.save()
+
+    def block(self, t):
+        """The spec's "type" block for one type: its values and each forward channel's own brightness ("chan")."""
+        v = dict(self.values.get(t) or self.values["hdr10"])
+        chan = [100] * (1 + max(c for cs in PRO_CHANNELS.values() for c in cs))
+        for light, cs in PRO_CHANNELS.items():
+            for c in cs:
+                chan[c] = v.get("b_" + light, 100)
+        v["chan"] = chan
+        return v
 
 
 def default_params():
@@ -65,7 +217,7 @@ def merge_params(cur, body):
     if not isinstance(body, dict):
         return None, None, "body: a JSON object"
     new = {"enabled": cur["enabled"], "philips": cur.get("philips", False), "fromTv": cur.get("fromTv", True),
-           "syncTypes": dict(cur.get("syncTypes") or SYNC_TYPES_DEFAULT), "briSync": bool(cur.get("briSync", False)), "active": cur["active"], "followBox": cur.get("followBox", False),
+           "syncTypes": {**SYNC_TYPES_DEFAULT, **(cur.get("syncTypes") or {})}, "briSync": bool(cur.get("briSync", False)), "active": cur["active"], "followBox": cur.get("followBox", False),
            "lightBri": cur.get("lightBri", True), "minLevel": cur.get("minLevel", MIN_LEVEL[2]),
            "sdr": dict(cur["sdr"]), "hdr": dict(cur["hdr"])}
     live = None
@@ -198,6 +350,7 @@ class Box:
         self.saved_error = ""
         self.rec_path, self.rec_file, self.rec_bytes, self.rec_note = None, None, 0, ""
         self.rec_lock = threading.Lock()
+        self.types = Types()
         self._derive()
         if path:
             self.load()
@@ -283,10 +436,29 @@ class Box:
             rec = body.pop("record")
             if not isinstance(rec, bool):
                 return "record: true or false"
+        tvals = None
+        if isinstance(body, dict) and "types" in body:   # 2026-12-13: each type's own values; "on" = its syncTypes switch
+            body = dict(body)
+            tvals, ons, err = check_types(body.pop("types"))
+            if err:
+                return err
+            if ons:
+                st = body.get("syncTypes", {})
+                if not isinstance(st, dict):
+                    return "syncTypes: {type: true/false}, types " + ", ".join(SYNC_TYPES)
+                body["syncTypes"] = {**st, **ons}
         with self.lock:
             new, live, err = merge_params(self.params, body)
             if err:
                 return err
+            if tvals:
+                err = self.types.put(tvals)
+                if err:   # in use, but not on the disk: the page must say so
+                    if new != self.params:
+                        self.params = new
+                        self._derive()
+                        self.save()
+                    return err
             if new != self.params:
                 self.params = new
                 self._derive()
@@ -327,9 +499,9 @@ class Box:
         try:
             spec = tv_spec_now()
             if spec is None:
-                return None   # nothing from the TV yet: as sent
-            import tv_colour
-            out = [list(tv_colour.apply(p, spec)) for p in points]
+                return None   # nothing from the TV yet, or the playing type's switch is off: as sent
+            prep, run = tv_colour.prepared(spec), tv_colour.run   # made ready once per change, not per frame
+            out = [list(run(prep, float(p[0]), float(p[1]), float(p[2]))) for p in points]
             if not all(0.0 <= v <= 255.0 for p in out for v in p):
                 return None   # NaN / inf from a broken spec: as sent
         except Exception:
@@ -357,7 +529,12 @@ class Box:
                              "fpsIn": st.rate_in.fps(now) if on else 0.0, "fpsOut": st.rate_out.fps(now) if on else 0.0,
                              "in": [list(p) for p in st.points[:st.seen]],
                              "out": [list(p) for p in (st.out or st.points)[:st.seen]]})
-        return {"params": params, "syncbox": SYNCBOX.snapshot(),
+        with self.types.lock:
+            sync = {**SYNC_TYPES_DEFAULT, **(params.get("syncTypes") or {})}
+            types = {t: dict(v, on=bool(sync.get(t, True))) for t, v in self.types.values.items()}
+            today = {t: dict(v, on=True) for t, v in self.types.today.items()}
+            terr = self.types.error
+        return {"params": params, "types": types, "typesToday": today, "typesError": terr, "syncbox": SYNCBOX.snapshot(),
                 "status": {"streaming": any(r["streaming"] for r in rows), "live": live,
                            "light": {"pct": light, "box": boxpct, "set": round(self._k * 100), "picture": live,
                                      "min": params.get("minLevel", MIN_LEVEL[2])},
@@ -670,7 +847,6 @@ def tv_spec_poll(fetch=tv_spec_fetch, now=None):
         # 2026-12-13: by the content without its volatile fields (spec_key).
         key = spec_key(s)
         if key != TV_SPEC["key"]:
-            import tv_colour
             for d, b in ((False, False), (False, True), (True, False)):   # every stage once: a bad spec is refused here
                 t = json.loads(json.dumps(s)); t["hdrDecode"]["on"], t["hdrBoost"]["on"] = d, b
                 if not all(0.0 <= v <= 255.0 for v in tv_colour.apply((200.0, 100.0, 50.0), t)):
@@ -702,6 +878,20 @@ def tv_spec(now=None):
 
 
 def tv_content_type(now=None):
+    """The raw type below, except any HDR type while the Sync Box input is named Xbox = "hdrxbox" (owner 2026-12-13)."""
+    t = _tv_content_type_raw(now)
+    if t is None or t == "sdr":
+        return t
+    if t == "unknown" and (tv_spec(now) or {}).get("mode") != "hdr":
+        return t   # owner 2026-12-13: the Xbox in SDR is never "hdrxbox", also with a type name this program does not know
+    try:
+        name = str((SYNCBOX.snapshot() or {}).get("inputName") or "").lower()
+    except Exception:
+        name = ""
+    return "hdrxbox" if "xbox" in name else t
+
+
+def _tv_content_type_raw(now=None):
     """What plays now, as the TV app reports it: its own HDR type, or "sdr" when its HDR flag is off and it names no
     other type. "unknown" = a type this program does not know (or HDR with no type named): shown as unknown, never
     as HDR10 (2026-12-13). None = nothing fresh from the TV app."""
@@ -729,16 +919,84 @@ def tv_type_gate(now=None):
     return "hdr10" if (tv_spec(now) or {}).get("mode") == "hdr" else "sdr"
 
 
+_SPEC_NOW = (None, None, None, None)   # the TV spec object, the type, the types' version -> the spec handed out
+
+
 def tv_spec_now(now=None):
-    """The TV app's formula to use now, or None (= colours as the box sent them): only while the deciding tile
-    (tv_type_gate) is lit. The TV app's formula has two modes today (SDR, HDR); every HDR type uses its HDR one,
-    which the spec itself carries."""
+    """The formula to use now, or None (= colours as the box sent them): only while the deciding type's switch
+    (tv_type_gate) is on. It is the TV app's formula (its HDR boost, contrast, colour depth) with the deciding
+    type's own values added as "type" (2026-12-13: colour strength, each colour, warmth, brightness...; the TV
+    app's own white is no longer used). The same object is handed out until the TV spec, the type or a value
+    changes: the frame path and diyHue see a change within a second and nothing is built per frame."""
+    global _SPEC_NOW
     s = tv_spec(now)
     if s is None:
         return None
-    if not (BOX.params.get("syncTypes") or SYNC_TYPES_DEFAULT).get(tv_type_gate(now), False):
+    gate = tv_type_gate(now)
+    if not {**SYNC_TYPES_DEFAULT, **(BOX.params.get("syncTypes") or {})}.get(gate, False):
         return None
-    return s
+    ver = BOX.types.version
+    last = _SPEC_NOW
+    if last[0] is s and last[1] == gate and last[2] == ver:
+        return last[3]
+    out = dict(s, type=BOX.types.block(gate))
+    _SPEC_NOW = (s, gate, ver, out)
+    return out
+
+
+def read_box_frame(path=None, now=None):
+    """diyHue's last box frame (FRAME_FILE, written twice a second while a stream runs) -> ({channel: [r, g, b]
+    0..255 with fractions}, its age in seconds), or (None, None) when there is none that can be read."""
+    try:
+        path = path or FRAME_FILE
+        age = (time.time() if now is None else now) - os.stat(path).st_mtime
+        with open(path) as f:
+            d = json.load(f)
+        if d.get("colorspace") != "rgb":
+            return None, None
+        ch = {}
+        for c in d["channels"]:
+            rgb = [min(255.0, max(0.0, float(x) / 257.0)) for x in c["raw16"][:3]]
+            if len(rgb) == 3 and all(x == x for x in rgb):
+                ch[int(c["ch"])] = rgb
+        return ch, max(0.0, age)
+    except Exception:
+        return None, None
+
+
+def preview(box, t, now=None):
+    """The page's preview for one type, with the very code the lights use: the box's last colours for four sides
+    as they come in and as that type's values would send them to the Philips lights (both with the general
+    brightness, so only the type's own work differs), and one sample of each of the eight colours before / after."""
+    if t not in TYPE_NAMES:
+        return None
+    on = bool({**SYNC_TYPES_DEFAULT, **(box.params.get("syncTypes") or {})}.get(t, True))
+    base = tv_spec(now) or TV_SPEC["spec"] or NEUTRAL_SPEC
+    r1 = lambda c: [round(x, 1) for x in c]
+    out = {"type": t, "on": on, "live": False, "ageS": None, "sides": None, "samples": None}
+    try:
+        prep = tv_colour.prepare(dict(base, type=box.types.block(t)))
+    except Exception:
+        try:
+            prep = tv_colour.prepare(dict(NEUTRAL_SPEC, type=box.types.block(t)))
+        except Exception:
+            return out
+    k = philips_bri_factor()
+    k = k if isinstance(k, (int, float)) and 0 < k < 100 else 1.0
+    out["samples"] = [{"name": n, "box": list(c), "lights": r1(tv_colour.run(prep, *map(float, c)) if on else c)}
+                      for n, c in ((n, PREVIEW_SAMPLES[n]) for n in tv_colour.COLOURS)]
+    ch, age = read_box_frame()
+    if ch:
+        sides = []
+        for name, src, fwd in PREVIEW_SIDES:
+            c = ch.get(src)
+            if c is None:
+                sides.append({"name": name, "box": None, "lights": None})
+                continue
+            sides.append({"name": name, "box": r1(tv_colour.as_sent(c[0], c[1], c[2], k)),
+                          "lights": r1(tv_colour.run(prep, c[0], c[1], c[2], fwd, k) if on else tv_colour.as_sent(c[0], c[1], c[2], k))})
+        out.update(sides=sides, ageS=round(age, 1), live=age <= PREVIEW_LIVE_S)
+    return out
 
 
 BOARD_BRI = {"pct": None}
@@ -996,6 +1254,9 @@ def make_box_handler(box, strips, token):
 
         def full(self):
             st = box.status(strips)
+            want = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("preview")
+            if want:   # GET or PUT /box?preview=<type>: the page's preview for the type it edits
+                st["preview"] = preview(box, want[0])
             st["bridge"] = {"keepalive": diyhue_keepalive()}
             st["tvspec"] = tv_spec_now()
             st["tvtype"] = tv_content_type()      # None: nothing fresh from the TV app
@@ -1063,6 +1324,10 @@ def start_box_server(box, strips, token, bind=None, port=None):
 if __name__ == "__main__":
     BOX.path = BOX_FILE
     BOX.load()
+    BOX.types.path, BOX.types.today_path = TYPES_FILE, TYPES_TODAY_FILE
+    BOX.types.load()
+    if BOX.types.error:
+        print("colour types: " + BOX.types.error, file=sys.stderr, flush=True)
     for st in STRIPS:
         threading.Thread(target=udp_loop, args=(st,), daemon=True).start()
         srv = ThreadingHTTPServer(("127.0.0.1", st.port), make_handler(st))

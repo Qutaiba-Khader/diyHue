@@ -216,7 +216,20 @@ class RelaySendTests(unittest.TestCase):
 
 class BoxSpecGraceTests(unittest.TestCase):
     """What diyHue does with hue-strips' GET /box answers (the TV app's formula for the Philips lights)."""
-    SPEC = {"schema": 1, "mode": "sdr"}
+    # a complete formula: one that cannot be made ready (tv_colour.prepare) is refused, colours go out as sent
+    SPEC = {"schema": 1, "mode": "sdr", "hdrBoost": {"on": False},
+            "colour": {"contrastPct": 100, "gains": [1, 1, 1], "depthPct": 100, "depth7": [100] * 7, "gamutFit": True}}
+
+    def setUp(self):
+        path = str(Path(__file__).resolve().parents[1] / "local" / "hue-strips")   # tv_colour; /opt/hue-strips on the Pi
+        sys.path.insert(0, path)
+        self.addCleanup(sys.path.remove, path)
+
+    def test_spec_that_cannot_be_used_is_refused(self):
+        b = entertainment._BoxColours()
+        b.take({"tvspec": {"schema": 1, "mode": "sdr"}, "tvtype": "sdr", "uptimeS": 500.0}, 100.0)
+        self.assertFalse(b.on)
+        self.assertEqual(tuple(b.apply_f(10.0, 20.0, 30.0)), (10.0, 20.0, 30.0))
 
     def box(self):
         b = entertainment._BoxColours()

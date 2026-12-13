@@ -1040,6 +1040,7 @@ class _BoxColours:
     def __init__(self):
         self.on, self._t = False, 0.0
         self.spec, self.bri, self._busy = None, None, False
+        self.prep = None   # local patch 2026-12-13: the spec made ready for the frame path (tv_colour.prepare)
         # local patch 2026-12-13: `from hue_strips import adjust_point` removed with apply() (no caller since the
         # TV app's own processing replaced the formula values); importing hue_strips also opened two UDP sockets
         # inside diyHue. Only the folder is needed, for tv_colour (apply_f).
@@ -1066,7 +1067,7 @@ class _BoxColours:
             self._ok = now
         except Exception:
             if now - getattr(self, "_ok", 0.0) > 5.0:   # one slow answer keeps the last state; hue-strips gone 5 s: off
-                self.on, self.spec, self.bri = False, None, None
+                self.on, self.spec, self.bri, self.prep = False, None, None, None
         finally:
             self._busy = False
     def take(self, d, now):
@@ -1079,26 +1080,44 @@ class _BoxColours:
         spec = d.get("tvspec")
         up = d.get("uptimeS")
         if spec is not None:
-            self.spec, self.on = spec, True
+            # local patch 2026-12-13 (colours for each type): the spec carries the playing type's own values
+            # ("type"); it is made ready here, once a second in this thread, never on a frame. A spec that cannot
+            # be made ready: colours as the box sent them.
+            try:
+                if self.prep is not None and spec == self.spec:
+                    prep = self.prep   # the same spec as a second ago: nothing to make ready again
+                else:
+                    import tv_colour
+                    prep = tv_colour.prepare(spec)
+            except Exception:
+                prep = None
+            if prep is not None:
+                self.prep, self.spec, self.on = prep, spec, True
+            else:
+                self.prep, self.spec, self.on = None, None, False
         elif d.get("tvtype") is None and self.spec is not None and isinstance(up, (int, float)) \
                 and not isinstance(up, bool) and 0 <= up < self.SPEC_GRACE_S:
             pass
         else:
-            self.spec, self.on = None, False
+            self.prep, self.spec, self.on = None, None, False
         self.bri = d.get("philipsBri")   # 2026-12-12: the boards' brightness factor for the Philips lights, or None
 
-    def apply_f(self, r, g, b):
-        """0..255 with fractions in and out: the TV app's own colour processing (tv_colour) when its tile is lit, then
-        the boards' brightness (box model, hue kept at full) when the brightness tile is lit; else unchanged."""
-        if self.on:
+    def apply_f(self, r, g, b, light=None):
+        """0..255 with fractions in and out: the playing type's colours (tv_colour, the spec made ready in take) when
+        its switch is on, with the boards' brightness (box model) when the brightness tile is lit, the type's own
+        brightness and this light's (light = the channel in the forward) - all brightness together, a colour past
+        full brought down as a whole (hue kept). Else unchanged but for the boards' brightness."""
+        k = getattr(self, "bri", None)
+        prep = self.prep
+        if self.on and prep is not None:
             try:
                 import tv_colour
-                out = tv_colour.apply((r, g, b), self.spec)
-                if all(0.0 <= v <= 255.0 for v in out):   # NaN / inf from a broken spec: as sent
-                    r, g, b = out
+                kk = k if isinstance(k, (int, float)) and not isinstance(k, bool) and 0 < k < 100 else 1.0
+                out = tv_colour.run(prep, r, g, b, light, kk)
+                if all(0.0 <= v <= 255.0 for v in out):   # NaN / inf: never out (tv_colour.run already refuses it)
+                    return out
             except Exception:
                 pass
-        k = getattr(self, "bri", None)
         if isinstance(k, (int, float)) and k > 0 and k != 1.0:
             r, g, b = r * k, g * k, b * k
             m = max(r, g, b)
@@ -1323,7 +1342,7 @@ class HueConnection(object):
                     rgb = self._blend(lights, pos)
                 if rgb is None:
                     rgb = next((lights[light] for light, _n in sources if lights.get(light)), [0, 0, 0])
-                rgb = _boxColours.apply_f(*rgb[:3])   # the TV app's own colour processing when the switch is on
+                rgb = _boxColours.apply_f(rgb[0], rgb[1], rgb[2], cid)   # the playing type's colours when its switch is on (cid: this light's own brightness)
                 r, g, b = (max(0, min(65535, int(round(v * 257)))) for v in rgb[:3])
                 arr += bytes([cid, r >> 8, r & 255, g >> 8, g & 255, b >> 8, b & 255])
                 _tap.append([cid, r, g, b])

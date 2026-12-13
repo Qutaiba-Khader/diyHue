@@ -5,6 +5,8 @@ Run with: PYTHONPATH=tests python -m unittest test_hue_strips_tv_spec
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
 
 HERE = Path(__file__).resolve().parents[1] / "local" / "hue-strips"
@@ -44,7 +46,10 @@ class TvSpecTests(unittest.TestCase):
         self.tv.answer = spec()
         self.assertTrue(hs.tv_spec_poll(self.tv, now=100.0))
         self.assertEqual(hs.tv_content_type(100.5), "sdr")
-        self.assertEqual(hs.tv_spec_now(100.5), self.tv.answer)
+        now = hs.tv_spec_now(100.5)
+        self.assertEqual({k: v for k, v in now.items() if k != "type"}, self.tv.answer)
+        self.assertEqual(now["type"], hs.BOX.types.block("sdr"))   # the playing type's own values go with it
+        self.assertIs(hs.tv_spec_now(100.6), now)                  # nothing built again until something changes
 
     def test_tv_app_stops_answering_spec_and_type_go_after_six_seconds(self):
         self.tv.answer = spec("hdr", "hdr10")
@@ -143,12 +148,76 @@ class ContentTypeTests(unittest.TestCase):
         handler = hs.make_box_handler(hs.BOX, hs.STRIPS, "t")
         self.take("hdr", "unknown")
         hs.TV_SPEC["at"] = __import__("time").monotonic()
-        full = handler.full(None)
+        full = handler.full(SimpleNamespace(path="/box"))
         self.assertEqual((full["tvtype"], full["tvgate"], full["tvAnswering"]), ("unknown", "hdr10", True))
         self.assertTrue(0 <= full["uptimeS"] < 60)          # diyHue's grace is only for a young hue-strips
         hs.TV_SPEC["at"] -= 60
-        full = handler.full(None)
+        full = handler.full(SimpleNamespace(path="/box"))
         self.assertEqual((full["tvspec"], full["tvtype"], full["tvgate"], full["tvAnswering"]), (None, None, None, False))
+
+
+class TypeColourTests(unittest.TestCase):
+    """Each content type's own colours (2026-12-13)."""
+
+    def setUp(self):
+        hs.TV_SPEC.update(spec=spec("hdr", "hdr10"), version=1, at=50.0, key=None, taken=0)
+        hs.BOX.params = hs.default_params()
+        self.old = hs.BOX.types
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = str(Path(self.dir.name) / "colour-types.json")
+        hs.BOX.types = hs.Types(self.path)
+        hs.BOX.types.load()
+
+    def tearDown(self):
+        hs.BOX.types = self.old
+        self.dir.cleanup()
+
+    def run_type(self, rgb, light=None, **values):
+        t = dict(hs.tv_colour.neutral_type(), **values)
+        return hs.tv_colour.run(hs.tv_colour.prepare(dict(spec("hdr"), type=t)), *rgb, light)
+
+    def test_neutral_values_change_nothing(self):
+        for rgb in ((200.0, 60.0, 40.0), (8.0, 8.0, 7.0), (255.0, 255.0, 255.0), (0.0, 0.0, 0.0)):
+            for a, b in zip(self.run_type(rgb), rgb):
+                self.assertAlmostEqual(a, b, places=9)
+
+    def test_a_colour_strength_leaves_other_colours(self):
+        r, g, b = self.run_type((200.0, 60.0, 40.0), red=170)
+        self.assertAlmostEqual(r, 200.0)
+        self.assertLess(g, 60.0)
+        self.assertLess(b, 40.0)
+        for a, c in zip(self.run_type((10.0, 200.0, 180.0), red=170), (10.0, 200.0, 180.0)):
+            self.assertAlmostEqual(a, c)
+
+    def test_faint_light_off_goes_black_and_fades_in(self):
+        self.assertEqual(self.run_type((8.0, 8.0, 7.0), dark=10), (0.0, 0.0, 0.0))
+        self.assertTrue(0 < self.run_type((15.0, 15.0, 15.0), dark=10)[0] < 15)
+        self.assertAlmostEqual(self.run_type((20.0, 20.0, 20.0), dark=10)[0], 20.0)
+
+    def test_one_lights_brightness_reaches_only_that_light(self):
+        hs.BOX.types.put({"hdr10": {"b_ls": 50}})
+        chan = hs.tv_spec_now(50.0)["type"]["chan"]
+        self.assertEqual([i for i, v in enumerate(chan) if v == 50], [8])   # 8: the left strip
+
+    def test_a_change_stays_in_its_type_and_survives_a_restart(self):
+        before = hs.tv_spec_now(50.0)
+        self.assertEqual(hs.BOX.types.put({"hdr10": {"red": 180}}), "")
+        self.assertIsNot(hs.tv_spec_now(50.0), before)
+        again = hs.Types(self.path)
+        again.load()
+        self.assertEqual((again.values["hdr10"]["red"], again.values["sdr"]["red"]), (180, 100))
+
+    def test_broken_file_falls_back_to_todays_values(self):
+        Path(self.path).write_text("{ cut")
+        t = hs.Types(self.path)
+        t.load()
+        self.assertEqual(t.values, t.today)
+        self.assertIn("not usable", t.error)
+
+    def test_put_values_are_checked(self):
+        self.assertEqual(hs.check_types({"sdr": {"red": 9999, "on": False}}), ({"sdr": {"red": 300}}, {"sdr": False}, None))
+        for bad in ({"nope": {}}, {"sdr": {"red": "x"}}, {"sdr": {"red": float("nan")}}, {"sdr": {"what": 1}}, []):
+            self.assertIsNotNone(hs.check_types(bad)[2])
 
 
 if __name__ == "__main__":
