@@ -20,6 +20,12 @@ class EntertainmentConfiguration():
         self.type = data["type"] if "type" in data else "Entertainment"
         self.configuration_type = data["configuration_type"] if "configuration_type" in data else "screen"
         self.locations = weakref.WeakKeyDictionary()
+        # local patch 2026-12-13 (owner: the wall strip at 40 %, set the way the real bridge does it): each light's
+        # own brightness in this area, light id -> 0..1 ("equalization_factor", the Hue app's brightness balancer)
+        self.equalization = {}
+        for _id, _f in (data.get("equalization") or {}).items():
+            if isinstance(_f, (int, float)) and not isinstance(_f, bool) and 0.0 <= _f <= 1.0:
+                self.equalization[str(_id)] = float(_f)
         self.stream = {"proxymode": "auto",
                        "proxynode": "/bridge", "active": False, "owner": None}
         self.state = {"all_on": False, "any_on": False}
@@ -180,7 +186,7 @@ class EntertainmentConfiguration():
                     {"rtype": "light", "rid": light().id_v2})
                 entertainmentUuid = str(uuid.uuid5(
                     uuid.NAMESPACE_URL, light().id_v2 + 'entertainment'))
-                result["locations"]["service_locations"].append({"equalization_factor": 1, "positions": self.locations[light()],
+                result["locations"]["service_locations"].append({"equalization_factor": self.equalization.get(light().id_v1, 1), "positions": self.locations[light()],
                                                                  "service": {"rid": entertainmentUuid, "rtype": "entertainment"}, "position": self.locations[light()][0]})
 
                 loops = 1
@@ -268,4 +274,7 @@ class EntertainmentConfiguration():
         for light, location in locations:
             if light.id_v1 in result["lights"]:
                 result["locations"][light.id_v1] = location
+        eq = {i: f for i, f in self.equalization.items() if i in result["lights"] and f != 1.0}
+        if eq:
+            result["equalization"] = eq
         return result

@@ -501,6 +501,13 @@ class Box:
             if spec is None:
                 return None   # nothing from the TV yet, or the playing type's switch is off: as sent
             prep, run = tv_colour.prepared(spec), tv_colour.run   # made ready once per change, not per frame
+            ty = spec.get("type") or {}
+            fixed = ty.get("lift", 100) / 100.0
+            if ty.get("apl"):
+                prep.lift = LIFT_FOLLOW.frame(points, fixed, time.monotonic() if now is None else now, ty.get("order", 0))
+                prep.gain = LIFT_FOLLOW.gain
+            else:
+                prep.lift, prep.gain = fixed, 1.0
             out = [list(run(prep, float(p[0]), float(p[1]), float(p[2]))) for p in points]
             if not all(0.0 <= v <= 255.0 for p in out for v in p):
                 return None   # NaN / inf from a broken spec: as sent
@@ -676,6 +683,7 @@ class Strip:
         self.seq = 0
         self.lock = threading.Lock()
         self.stream_at = 0.0
+        self.eq = self.eq_now = 1.0     # this light's own brightness in the area (the Hue app's balancer)
         self.leds16 = False             # the board takes DDP 0x0C (its /status says leds16); checked every 30 s
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
@@ -829,6 +837,174 @@ def spec_key(s):
     return json.dumps(strip(s), sort_keys=True, separators=(",", ":"))
 
 
+# ---- the lift follows the TV's own live picture level (owner 2026-12-13) ----
+# The TV writes its picture level (APL, 0-255) into its shared memory at every picture refresh; the TV app hands it out
+# read only. The 10-s value in /api/state is the same number, late. A thread of its own reads it: the frame path never
+# waits for the TV, it only takes the newest lift.
+APL_URL = "http://%s:8099/api/tv-picture/probe?shm=0x77b4&n=1" % TV_IP
+APL_EVERY_S = 0.2
+APL_HOLD_S = 3.0                # no good answer for this long: back to the type's fixed lift, gliding
+APL_LIFT = (0.25, 1.0)          # the live lift stays in here: never darker than sent, never past this curve (0.45 until
+                                # 2026-12-13 19:20: it held "100 %" at the light of 70 % in dark scenes)
+APL_STEP = 0.015                # a smaller change of the lift is left alone (the level trembles by 1-3 % on a still picture)
+APL_LIVE_FILE = os.environ.get("HUE_STRIPS_LIVE_FILE", "/run/hue-strips-live.json")   # the goal for diyHue's Philips forward
+APL_TAU_S = 0.65                # the lift glides to its new value with this time constant: no jump on a cut
+
+
+def apl_fetch():
+    with urllib.request.urlopen(APL_URL, timeout=1.0) as r:
+        v = json.load(r)["values"][0]
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 1023:
+        raise ValueError("no picture level")
+    return min(255.0, float(v))
+
+
+def solve_lift(tops, want):
+    """The lift that brings the mean of these strongest channels to `want`, inside APL_LIFT."""
+    lo, hi = APL_LIFT
+    mean = lambda e: sum(tv_colour.lifted(m, e) for m in tops) / len(tops)
+    if mean(hi) >= want:
+        return hi
+    if mean(lo) <= want:
+        return lo
+    for _ in range(10):   # a smaller lift number = brighter
+        mid = (lo + hi) / 2.0
+        if mean(mid) < want:
+            hi = mid
+        else:
+            lo = mid
+    return (lo + hi) / 2.0
+
+
+APL_GAIN = (0.4, 8.0)           # order 1 and 2: the live gain stays in here
+APL_GAIN_STEP = 0.06            # left alone while the strips' mean is this near the one wanted (the level trembles)
+
+
+def solve_gain(tops, lift, want):
+    """The gain over the curve that brings the mean of these strongest channels to `want`, inside APL_GAIN."""
+    lo, hi = APL_GAIN
+    mean = lambda g: sum(tv_colour.raised(m, lift, g) for m in tops) / len(tops)
+    if mean(lo) >= want:
+        return lo
+    if mean(hi) <= want:
+        return hi
+    for _ in range(12):
+        mid = math.sqrt(lo * hi)
+        if mean(mid) < want:
+            lo = mid
+        else:
+            hi = mid
+    return math.sqrt(lo * hi)
+
+
+class LiftFollow:
+    def __init__(self):
+        self.gain, self.gain_target, self.order, self.fixed = 1.0, 1.0, 0, 1.0
+        self.level, self.at, self.target, self.now, self.t = None, None, None, None, None
+        self.tops, self.tops_at, self.reads, self.misses = None, -1e9, 0, 0
+        self.far, self.far_at, self.use = None, -1e9, None   # the Philips lights' channels (wanted)
+
+    def frame(self, points, fixed, now, order=0):
+        """Every frame: keeps the points for the reader, returns the lift for this frame (gliding); self.gain is the
+        gain over it (order 1 and 2), gliding too."""
+        self.order, self.fixed = order, fixed
+        if len(points) == 8:   # the backlight: the picture's edge all around
+            self.tops, self.tops_at = [max(p) for p in points], now
+        fresh = self.at is not None and now - self.at <= APL_HOLD_S and self.target is not None
+        goal, ggoal = (self.target, self.gain_target) if fresh else (fixed, 1.0)
+        dt = None if self.t is None else now - self.t
+        if self.now is None or dt is None or dt > 5:
+            self.now, self.gain = fixed, 1.0   # a new stream starts at the fixed lift
+        elif dt > 0:
+            a = 1.0 - math.exp(-dt / APL_TAU_S)
+            self.now += (goal - self.now) * a
+            self.gain = math.exp(math.log(self.gain) + (math.log(ggoal) - math.log(self.gain)) * a)
+            if abs(self.gain - ggoal) < 1e-4:
+                self.gain = ggoal
+        self.t = now
+        return self.now
+
+    def wanted(self, now, box_frame=None):
+        s = tv_spec_now(now)
+        ty = (s or {}).get("type") or {}
+        pct = ty.get("apl", 0)
+        if pct and now - self.tops_at > 1.0:
+            # our strips get nothing: the Philips lights play (diyHue's own forward). The box's colours from diyHue's
+            # frame file, all of its channels; diyHue glides to the goal written by share().
+            ch, age = (box_frame or read_box_frame)()
+            if ch and len(ch) >= 4 and age < 1.0:
+                self.far, self.far_at = [max(c) for c in ch.values()], now
+                self.order, self.fixed = ty.get("order", 0), ty.get("lift", 100) / 100.0
+        if now - self.tops_at < 2.0:
+            self.use = self.tops
+            return pct
+        if now - self.far_at < 2.0:
+            self.use = self.far
+            return pct
+        return 0
+
+    def share(self, path=None):
+        """The goal for diyHue (Philips lights): the lift and the gain, with the time they were worked out."""
+        if self.target is None:
+            return
+        path = path or APL_LIVE_FILE
+        try:
+            with open(path + ".tmp", "w") as f:
+                json.dump({"t": self.at, "lift": self.target, "gain": self.gain_target}, f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
+
+    def step(self, fetch=apl_fetch, now=None):
+        """One reading -> seconds to wait before the next one."""
+        t = time.monotonic() if now is None else now
+        pct = self.wanted(t)
+        if not pct:
+            return 0.5
+        try:
+            v = fetch()
+            tops, want, order, fixed = list(self.use if self.use is not None else self.tops), v * pct / 100.0, self.order, self.fixed
+            if order:   # the curve stays as set, the level is a gain over it
+                if max(tops) > tv_colour.LIFT_FROM:
+                    g = solve_gain(tops, fixed, want) if order == 1 else max(1.0, solve_gain(tops, 1.0, want)) ** fixed
+                    at = lambda x: sum(tv_colour.raised(m, fixed, x) for m in tops)
+                    if self.target != fixed or abs(at(self.gain_target) / at(g) - 1.0) >= APL_GAIN_STEP:
+                        self.gain_target = g
+                    self.target = fixed
+                elif self.target is None:
+                    self.target = fixed
+            else:
+                e = solve_lift(tops, want) if max(tops) > tv_colour.LIFT_FROM else self.target
+                if e is not None and (self.target is None or self.gain_target != 1.0 or abs(e - self.target) >= APL_STEP):
+                    self.target = e
+                self.gain_target = 1.0
+            self.level, self.at = v, (time.monotonic() if now is None else now)
+            self.reads += 1
+            self.share()
+            return APL_EVERY_S
+        except Exception:
+            self.misses += 1
+            return 1.0
+
+    def loop(self):
+        while True:
+            try:
+                wait = self.step()
+            except Exception:
+                wait = 1.0
+            time.sleep(wait)
+
+    def status(self, now=None):
+        t = time.monotonic() if now is None else now
+        return {"level": self.level, "ageS": None if self.at is None else round(t - self.at, 1), "lift": None if self.now is None else round(self.now * 100),
+                "gain": round(self.gain, 2), "order": self.order, "goal": None if self.target is None else round(self.target * 100),
+                "on": "strips" if t - self.tops_at < 2.0 else "philips" if t - self.far_at < 2.0 else None,
+                "reads": self.reads, "misses": self.misses}
+
+
+LIFT_FOLLOW = LiftFollow()
+
+
 def tv_spec_fetch():
     with urllib.request.urlopen(TV_SPEC_URL, timeout=3) as r:
         return json.load(r)
@@ -964,6 +1140,15 @@ def read_box_frame(path=None, now=None):
         return None, None
 
 
+def prep_live(prep, ty, t, now=None):
+    """The preview of the type playing now shows the live lift, as the lights do."""
+    f, now = LIFT_FOLLOW, time.monotonic() if now is None else now
+    if ty.get("apl") and t == tv_type_gate(now) and f.target is not None and f.at is not None and now - f.at <= APL_HOLD_S:
+        prep.lift, prep.gain = f.target, f.gain_target
+        return True
+    return False
+
+
 def preview(box, t, now=None):
     """The page's preview for one type, with the very code the lights use: the box's last colours for four sides
     as they come in and as that type's values would send them to the Philips lights (both with the general
@@ -981,6 +1166,7 @@ def preview(box, t, now=None):
             prep = tv_colour.prepare(dict(NEUTRAL_SPEC, type=box.types.block(t)))
         except Exception:
             return out
+    prep_live(prep, box.types.block(t), t, now)
     k = philips_bri_factor()
     k = k if isinstance(k, (int, float)) and 0 < k < 100 else 1.0
     out["samples"] = [{"name": n, "box": list(c), "lights": r1(tv_colour.run(prep, *map(float, c)) if on else c)}
@@ -1050,6 +1236,9 @@ def on_stream(st, d, now, box=None, drained=0):
     """One stream packet [point, r, g, b]... for this strip: keep the points, adjust them, send the DDP frame."""
     box = BOX if box is None else box
     with st.lock:
+        if d[:3] == b"H17" and len(d) >= 5:   # 2026-12-13: H16 with this light's own brightness in the area before it
+            st.eq = min(1.0, int.from_bytes(d[3:5], "big") / 10000.0)
+            d = b"H16" + d[5:]
         if d[:3] == b"H16":   # local patch 2026-12-12: [point, R16, G16, B16 big-endian]..., kept as 0-255 with fractions
             d = d[3:]
             st.seen = max(1, len(d) // 7)
@@ -1063,9 +1252,14 @@ def on_stream(st, d, now, box=None, drained=0):
                 p = d[i]
                 if p < st.n:
                     st.points[p] = [d[i + 1], d[i + 2], d[i + 3]]
-        st.stream_at = now
+        gap, st.stream_at = now - st.stream_at, now
         box.record_frame(st.name, st.points[:st.seen])
         st.out = box.apply(st.points, now)
+        # the area's brightness for this light, on the value like the Sync Box's own brightness, after the type's
+        # colours (so the picture-level lift does not undo it); a new value glides in, a new stream starts at it
+        st.eq_now = st.eq if not 0 <= gap < 5 or abs(st.eq_now - st.eq) < 0.0005 else st.eq_now + (st.eq - st.eq_now) * (1.0 - math.exp(-gap / APL_TAU_S))
+        if st.eq_now < 1.0:
+            st.out = [[v * st.eq_now for v in p] for p in (st.out or st.points)]
         st.rate_in.tick(now, 1 + drained)
         st.rate_out.tick(now)
         st.push()
@@ -1265,6 +1459,7 @@ def make_box_handler(box, strips, token):
             st["tvspecTaken"] = TV_SPEC.get("taken", 0)   # different specs taken since the start (not one per poll)
             st["uptimeS"] = round(time.monotonic() - STARTED_AT, 1)   # diyHue keeps its last spec only while this is small
             st["philipsBri"] = philips_bri_factor()
+            st["apl"] = LIFT_FOLLOW.status()
             st["boardPct"] = BOARD_BRI["pct"]
             return st
 
@@ -1337,6 +1532,7 @@ if __name__ == "__main__":
     threading.Thread(target=pull_from_tv_once, daemon=True).start()
     threading.Thread(target=tv_spec_loop, daemon=True).start()
     threading.Thread(target=board_bri_loop, daemon=True).start()
+    threading.Thread(target=LIFT_FOLLOW.loop, daemon=True).start()
     try:
         start_box_server(BOX, STRIPS, read_token())
     except OSError as e:      # the port is taken: the strips still work, only the box params are out of reach

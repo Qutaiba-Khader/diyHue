@@ -18,6 +18,7 @@ from lights.protocols import hue as hue_protocol
 from services import entertainment_stream
 import paho.mqtt.publish as publish
 import time
+import math
 import threading as _threading
 logging = logManager.logger.get_logger(__name__)
 
@@ -269,7 +270,7 @@ YeelightConnections = {}
 _raw_last = [0.0]
 
 def _raw_tap(now, colorspace, entries, v2_channels):
-    if now - _raw_last[0] < 0.5:
+    if now - _raw_last[0] < 0.2:   # 2026-12-13: five a second (was two), hue-strips follows the TV's level from it
         return
     _raw_last[0] = now
     try:
@@ -693,6 +694,7 @@ def _entertainmentService(group, user, session):
                                  api, "rgb" if colorspace == entertainment_stream.COLORSPACE_RGB else "xy",
                                  len(entries), len(lights_v2) if api == 2 else len(lights_v1))
                 nativeLights = {}
+                nativeEq = {}      # local patch 2026-12-13: hue-strips host -> its light's own brightness in this area
                 native16 = set()   # local patch 2026-12-12: hue-strips hosts that get the 16-bit colour
                 esphomeLights = {}
                 mqttLights = []
@@ -748,6 +750,7 @@ def _entertainmentService(group, user, session):
                         # local patch 2026-12-12: our strip helper takes the colour as the client sent it (16-bit)
                         nativeLights.setdefault(light.protocol_cfg["ip"], {})[light_nr] = [c1, c2, c3]
                         native16.add(light.protocol_cfg["ip"])
+                        nativeEq[light.protocol_cfg["ip"]] = group.equalization.get(light.id_v1, 1.0)
                     elif proto in ["native", "native_multi", "native_single"]:
                         if light.protocol_cfg["ip"] not in nativeLights:
                             nativeLights[light.protocol_cfg["ip"]] = {}
@@ -796,8 +799,8 @@ def _entertainmentService(group, user, session):
 
                 if nativeLights:
                     for ip in nativeLights.keys():
-                        if ip in native16:  # "H16" + [point, R16, G16, B16 big-endian]...
-                            udpmsg = bytearray(b"H16")
+                        if ip in native16:  # "H17" + the light's brightness (0-10000) + [point, R16, G16, B16 big-endian]...
+                            udpmsg = bytearray(b"H17") + int(round(max(0.0, min(1.0, nativeEq.get(ip, 1.0))) * 10000)).to_bytes(2, "big")
                             for light_index, c in nativeLights[ip].items():
                                 udpmsg += bytes([light_index]) + b"".join(int(max(0, min(65535, v))).to_bytes(2, "big") for v in c[:3])
                         else:
@@ -1102,6 +1105,46 @@ class _BoxColours:
             self.prep, self.spec, self.on = None, None, False
         self.bri = d.get("philipsBri")   # 2026-12-12: the boards' brightness factor for the Philips lights, or None
 
+    LIVE_FILE = "/run/hue-strips-live.json"   # hue-strips' goal for the lift (the TV's picture level), five a second
+    LIVE_HOLD_S, LIVE_TAU_S = 3.0, 0.65
+    def live(self, prep, now=None):
+        """local patch 2026-12-13 (owner: the TV's picture level and the white value on the Philips lights too): the
+        lift and its gain for this frame, gliding (time constant LIVE_TAU_S) to what hue-strips worked out; nothing
+        new from it for LIVE_HOLD_S, or the type does not follow the TV: back to the type's fixed lift, gliding."""
+        now = time.monotonic() if now is None else now
+        ty = (self.spec or {}).get("type") or {}
+        fixed = min(1.0, max(0.25, ty.get("lift", 100) / 100.0))
+        st = self.__dict__
+        if now - st.get("_lt", -1e9) < 0.004 and "_lift" in st:   # the same frame: every channel the same
+            prep.lift, prep.gain = st["_lift"], st["_gain"]
+            return
+        if now - st.get("_lread", -1e9) >= 0.2:
+            self._lread = now
+            try:
+                with open(self.LIVE_FILE) as f:
+                    d = json.load(f)
+                t, e, g = float(d["t"]), float(d["lift"]), float(d["gain"])
+                if 0.2 <= e <= 1.0 and 0.3 <= g <= 9.0:
+                    self._goal = (t, e, g)
+            except Exception:
+                pass
+        t, e, g = st.get("_goal", (-1e9, fixed, 1.0))
+        if not ty.get("apl") or not -1.0 < now - t <= self.LIVE_HOLD_S:
+            e, g = fixed, 1.0
+        dt = now - st.get("_lt", -1e9)
+        if "_lift" not in st or dt > 5:
+            self._lift, self._gain = fixed, 1.0
+        elif dt > 0:
+            a = 1.0 - math.exp(-dt / self.LIVE_TAU_S)
+            self._lift += (e - self._lift) * a
+            self._gain = math.exp(math.log(self._gain) + (math.log(g) - math.log(self._gain)) * a)
+            if abs(self._lift - e) < 1e-4:
+                self._lift = e
+            if abs(self._gain - g) < 1e-4:
+                self._gain = g
+        self._lt = now
+        prep.lift, prep.gain = self._lift, self._gain
+
     def apply_f(self, r, g, b, light=None):
         """0..255 with fractions in and out: the playing type's colours (tv_colour, the spec made ready in take) when
         its switch is on, with the boards' brightness (box model) when the brightness tile is lit, the type's own
@@ -1113,6 +1156,7 @@ class _BoxColours:
             try:
                 import tv_colour
                 kk = k if isinstance(k, (int, float)) and not isinstance(k, bool) and 0 < k < 100 else 1.0
+                self.live(prep)
                 out = tv_colour.run(prep, r, g, b, light, kk)
                 if all(0.0 <= v <= 255.0 for v in out):   # NaN / inf: never out (tv_colour.run already refuses it)
                     return out

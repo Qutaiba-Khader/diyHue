@@ -222,7 +222,7 @@ const COL=[['red','Red','Pink','Orange'],['orange','Orange','Red','Yellow'],['sk
 const LIGHTS=[['ls','Left strip'],['rs','Right strip'],['top','Top'],['bot','Bottom'],['bl','Behind TV, left'],['br','Behind TV, right']];
 // name -> [label, hint, step, lowest, highest, the value that changes nothing, how to write it]
 const pc=v=>v+' %';
-const WHOLE={rich:['Colour strength','All colours together',10,50,300,100,pc],warm:['Warmth','Lower = warmer',100,3000,8000,6500,v=>v+' K'],bri:['Brightness','This type only',5,0,200,100,pc],dark:['Faint light off','Turns near-black into black',2,0,40,0,v=>v?String(v):'Off']};
+const WHOLE={rich:['Colour strength','All colours together',10,50,300,100,pc],warm:['Warmth','Lower = warmer',100,3000,8000,6500,v=>v+' K'],bri:['Brightness','This type only',5,0,200,100,pc],white:['White brightness','Strong white only',5,10,100,100,pc],apl:['Follow the TV picture','Lifts dim light toward the TV\'s level',5,0,200,0,v=>v?v+' %':'Off'],dark:['Faint light off','Turns near-black into black',2,0,40,0,v=>v?String(v):'Off']};
 const STEP={};Object.keys(WHOLE).forEach(k=>STEP[k]=WHOLE[k]);COL.forEach(c=>STEP[c[0]]=[c[1],'',10,0,300,100,pc]);LIGHTS.forEach(l=>STEP['b_'+l[0]]=[l[1],'',10,0,200,100,pc]);
 const $=id=>document.getElementById(id);
 let P=null,busy=false,timer=null;
@@ -257,7 +257,7 @@ function draw(){if(!T||!sel)return;const p=T[sel],live=P&&P.tvgate,known=P&&P.tv
  const chC=COL.filter(c=>p[c[0]]!==100||p['l_'+c[0]]).map(c=>{const l=p['l_'+c[0]];return c[1]+(p[c[0]]!==100?' '+p[c[0]]+' %':'')+(l?' → '+(l<0?c[2]:c[3]):'')});
  const chL=LIGHTS.filter(l=>p['b_'+l[0]]!==100).map(l=>l[1]+' '+p['b_'+l[0]]+' %');
  $('sumC').textContent=chC.length?chC.join(', '):'No change';
- $('sumW').textContent=['Strength '+p.rich+' %',p.warm+' K','Brightness '+p.bri+' %'].concat(p.dark?['Faint light off '+p.dark]:[]).concat(p.keepWhite?[]:['white follows warmth']).join(', ');
+ $('sumW').textContent=['Strength '+p.rich+' %',p.warm+' K','Brightness '+p.bri+' %'].concat(p.white<100?['White '+p.white+' %']:[]).concat(p.apl?['Follows the TV '+p.apl+' %']:[]).concat(p.dark?['Faint light off '+p.dark]:[]).concat(p.keepWhite?[]:['white follows warmth']).join(', ');
  $('sumL').textContent='Philips lights · '+(chL.length?chL.join(', '):'No change');
  $('sumR').textContent='From another type, or back to today';
  ['C','W','L','R'].forEach(k=>{const o=!!secs[k],h=document.querySelector('[data-sec="'+k+'"]');$('body'+k).hidden=!o;h.setAttribute('aria-expanded',o);h.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')});

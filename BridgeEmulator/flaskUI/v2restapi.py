@@ -308,6 +308,26 @@ def entertainmentConfigurationChanges(area, putDict):
         return None, None, _v2Error("Cannot change the locations of an entertainment configuration while it is streaming", 409)
     return attributes, locations, None
 
+def applyEqualization(area, body):
+    """local patch 2026-12-13: each light's own brightness ("equalization_factor", the Hue app's balancer) kept on the
+    area, also while it streams. Only our own strips (hue-strips) use it here; a light mirrored from a real bridge
+    gets its factor from that bridge, so it is not stored for it. Returns True when something changed."""
+    changed = False
+    locations = body.get("locations") if isinstance(body, dict) else None
+    for element in (locations.get("service_locations") if isinstance(locations, dict) else None) or []:
+        if not isinstance(element, dict) or not isinstance(element.get("service"), dict):
+            continue
+        factor = element.get("equalization_factor")
+        if not _isCoordinate(factor) or not 0 <= factor <= 1:
+            continue
+        light = getObject("entertainment", element["service"].get("rid"))
+        if not light or light.protocol_cfg.get("type") != "hue-strips":
+            continue
+        if area.equalization.get(light.id_v1, 1.0) != float(factor):
+            area.equalization[light.id_v1] = float(factor)
+            changed = True
+    return changed
+
 def getDiyHue(resourceid):
     if "user" not in authorizeV2(request.headers):
         return "", 403
@@ -667,6 +687,7 @@ class ClipV2Resource(Resource):
                             element["service"]["rtype"], element["service"]["rid"])
                         newObject.add_light(obj)
                         newObject.locations[obj] = element["positions"]
+                    applyEqualization(newObject, postDict)
             bridgeConfig["groups"][new_object_id] = newObject
             configManager.bridgeConfig.mark_dirty("groups")
             # Fire update so clients see lights/channels added after constructor's initial empty event
@@ -796,7 +817,8 @@ class ClipV2ResourceId(Resource):
             attributes, locations, error = entertainmentConfigurationChanges(object, putDict)
             if error:
                 return error
-            if attributes or locations is not None:
+            equalized = applyEqualization(object, putDict)
+            if attributes or locations is not None or equalized:
                 if locations is not None:
                     object.lights = [weakref.ref(light) for light, positions in locations]
                     object.locations = weakref.WeakKeyDictionary(dict(locations))

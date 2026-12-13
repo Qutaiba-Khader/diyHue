@@ -161,11 +161,27 @@ def _colour(r, g, b, p, gn=None):
 #   bri         this type's brightness in % (on top of the general brightness)
 #   dark        faint light off: a colour whose strongest channel is at or under it goes black; it fades in up to
 #               twice the number (no flicker at the edge). 0 = off. On the box's own 0-255 scale.
+#   lift        faint colours raised (2026-12-13, the box sends Xbox HDR far too dark): the strongest channel m becomes
+#               255 * (m/255)^(lift/100), the colour kept. 100 = as sent, 61 = the TV app's own HDR curve. The very
+#               dark end (LIFT_FROM..LIFT_FULL) eases in, so black stays black and nothing jumps there.
+#   apl         the lift follows the TV (owner 2026-12-13): the strips' mean is brought to this % of the TV's own live
+#               picture level; hue-strips sets the lift live (LiftFollow). 0 = off: the fixed "lift" above.
+#   order       how the curve ("lift") and the TV's level ("apl") work together (owner 2026-12-13): 0 = the level sets
+#               the curve's own strength; 1 = the curve first, then the level as a brightness gain over it, so the
+#               strips' mean is the level; 2 = the level first, then the curve over it (stronger). hue-strips sets
+#               the gain live (P.gain).
+#   white       full white's brightness in % (owner 2026-12-13: the box sends white at full, three LEDs beside a red's
+#               one). Strong white comes down to this, faint white hardly, a colour not at all; between white and
+#               colour it eases over, so there is no edge. 100 = off.
 #   b_<light>   one Philips light's brightness in % (the forward to the Hue bridge only)
 COLOURS = ("red", "orange", "skin", "yellow", "green", "cyan", "blue", "purple")
 HUE_AT = (("red", 0), ("orange", 30), ("yellow", 60), ("green", 120), ("cyan", 180), ("blue", 240), ("purple", 290))
 LIGHTS = ("ls", "rs", "top", "bot", "bl", "br")
-TYPE_KEYS = {"rich": (50, 300, 100), "warm": (3000, 8000, 6500), "bri": (0, 200, 100), "dark": (0, 40, 0)}
+TYPE_KEYS = {"rich": (50, 300, 100), "warm": (3000, 8000, 6500), "bri": (0, 200, 100), "dark": (0, 40, 0),
+             "lift": (30, 100, 100), "apl": (0, 200, 0), "order": (0, 2, 0),
+             "white": (10, 100, 100)}
+WHITE_ALL, WHITE_NONE = 0.12, 0.45   # colourfulness ((max-min)/max): white up to the first, a colour from the second
+LIFT_FROM, LIFT_FULL = 4.0, 30.0   # of 255: no lift at or under the first, all of it from the second
 TYPE_KEYS.update({c: (0, 300, 100) for c in COLOURS})
 TYPE_KEYS.update({"l_" + c: (-30, 30, 0) for c in COLOURS})
 TYPE_KEYS.update({"b_" + l: (0, 200, 100) for l in LIGHTS})
@@ -230,7 +246,7 @@ def kelvin_gains(kelvin):
 class Prep:
     """A spec made ready for the frame path (prepare)."""
     __slots__ = ("boost", "rich", "k", "k_low", "plain", "c", "hue", "q", "lean", "skin_q", "skin_l", "col", "gains", "wp", "dark", "bri",
-                 "chan")
+                 "chan", "lift", "gain", "white")
 
 
 def prepare(spec):
@@ -272,6 +288,9 @@ def prepare(spec):
     P.skin_q, P.skin_l = t["skin"] / 100.0, float(t["l_skin"])
     P.dark = float(t["dark"])
     P.bri = t["bri"] / 100.0
+    P.lift = t["lift"] / 100.0
+    P.gain = 1.0
+    P.white = 100.0 / t["white"] - 1.0   # 0 = off
     ch = ty.get("chan") if isinstance(ty, dict) else None
     P.chan = []
     if isinstance(ch, list):   # the forward's channels: each one's own brightness (hue-strips fills it in)
@@ -342,6 +361,28 @@ def _own(P, r, g, b, m, mn):
     return r, g, b
 
 
+def raised(m, lift, gain):
+    """The strongest channel m (0-255) after the curve and then the gain. A gain over 1 bends toward 255 and never
+    cuts there; under 1 it never goes under what was sent. The dark end eases in as in lifted()."""
+    if m <= LIFT_FROM:
+        return m
+    c = min(m, 255.0) if lift >= 1.0 else 255.0 * math.pow(min(m, 255.0) / 255.0, lift)
+    if gain > 1.0:
+        room = 255.0 - c
+        y = c + room * (1.0 - math.exp(-c * (gain - 1.0) / room)) if room > 1e-6 else 255.0
+    else:
+        y = max(c * gain, min(m, 255.0))
+    return m + (y - m) * min(1.0, (m - LIFT_FROM) / (LIFT_FULL - LIFT_FROM))
+
+
+def lifted(m, lift):
+    """The strongest channel m (0-255) after the lift: the same curve run() uses."""
+    if lift >= 1.0 or m <= LIFT_FROM:
+        return m
+    w = min(1.0, (m - LIFT_FROM) / (LIFT_FULL - LIFT_FROM))
+    return m * (1.0 + (math.pow(min(m, 255.0) / 255.0, lift - 1.0) - 1.0) * w)
+
+
 def run(P, r, g, b, light=None, k=1.0):
     """One colour through a prepared spec. 0..255 with fractions in and out. light: the forward's channel number (its
     own brightness), k: a brightness factor from outside (the Philips lights' general one). All the brightness
@@ -357,6 +398,18 @@ def run(P, r, g, b, light=None, k=1.0):
             return 0.0, 0.0, 0.0
         if m0 < 2 * P.dark:
             f *= (m0 - P.dark) / P.dark
+    pale = 0.0   # 1 = white, 0 = a colour
+    if P.white and m0 > 0:
+        pale = min(1.0, max(0.0, (WHITE_NONE - (m0 - min(r, g, b)) / m0) / (WHITE_NONE - WHITE_ALL)))
+        pale = pale * pale * (3.0 - 2.0 * pale)
+    if P.gain != 1.0 and m0 > LIFT_FROM:
+        u = raised(m0, P.lift, P.gain) / m0
+        r, g, b = r * u, g * u, b * u
+    elif P.lift < 1.0 and m0 > LIFT_FROM:   # the Philips lights too since 2026-12-13 evening (owner); before: our strips only
+        w = min(1.0, (m0 - LIFT_FROM) / (LIFT_FULL - LIFT_FROM))
+        x = min(m0, 255.0) / 255.0
+        u = 1.0 + (math.pow(x, P.lift - 1.0) - 1.0) * w
+        r, g, b = r * u, g * u, b * u
     if P.boost is not None:
         r, g, b = _boost(r, g, b, P.boost)
     if P.rich:
@@ -433,6 +486,8 @@ def run(P, r, g, b, light=None, k=1.0):
             r, g, b = _clamp(r, 0, 255), _clamp(g, 0, 255), _clamp(b, 0, 255)
     else:
         r, g, b = _colour(r, g, b, P.col, (g0, g1, g2))
+    if pale:   # on the finished colour: 255 -> white %, faint stays, always rising
+        f *= 1.0 - pale + pale / (1.0 + P.white * max(r, g, b) / 255.0)
     if f != 1.0:
         r, g, b = r * f, g * f, b * f
         m = max(r, g, b)
