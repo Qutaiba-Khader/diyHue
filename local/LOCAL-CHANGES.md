@@ -1,12 +1,12 @@
 # diyHue local changes on the Pi (192.168.1.172) — inventory 2026-12-12
 
-Base: upstream master 361d7a1. Fork: https://github.com/Qutaiba-Khader/diyHue (public, clone in `repo/`, remote `upstream`).
+Base: upstream master 64d7cb3 (merged 2026-12-18 as e1c2638, on the Pi since 2026-12-18 00:12; before: 361d7a1). Fork: https://github.com/Qutaiba-Khader/diyHue (public, clone in `repo/`, remote `upstream`).
 Backup: `backup-20261212/diyhue-pi-20261212_154726.tar.gz` (code + libs + hue-strips + units), `all-local-changes.diff` (all code changes vs 361d7a1).
 
 ## Useful to everyone (PR candidates)
 | # | File | Change | Why |
 |---|---|---|---|
-| G1 | flaskUI/core/views.py | `os.closerange(3, …)` before `os.execl` in restart() and remove_cert() | Issue #1193: after an update or a web "Restart", ports 80/443 stay bound and dead |
+| G1 | flaskUI/core/views.py | `os.closerange(3, …)` before `os.execl` in restart() and remove_cert() | Issue #1193: after an update or a web "Restart", ports 80/443 stay bound and dead | **Upstream since fcc52ce (#1203): the same line is theirs now, no local patch left here (2026-12-18).**
 | G2 | HueEmulator3.py | TLS handshake per connection thread (`_LazyHandshakeContext`) | One client that stalls mid-handshake blocks port 443 for everyone |
 | G3 | HueObjects/Light.py | v2 view accepts `state.gradient` stored as a plain list | A stream leaves a list there; GET /clip/v2/resource/light crashes, newer code drops the light as "corrupt". Real fix belongs where the stream writes it + in the loader |
 | G4 | services/entertainment.py | native lights: UDP port from `ip:port` (was always 2100) | Several native devices on one host; matches feature request #850 |
