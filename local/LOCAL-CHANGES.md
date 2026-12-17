@@ -74,3 +74,8 @@ Backup: `backup-20261212/diyhue-pi-20261212_154726.tar.gz` (code + libs + hue-st
 | D3 | /opt/hue-strips/page.html | The card "Strip brightness" (marked "Not used" since 2026-12-12) and its script lines removed | Owner 2026-12-17, from his screenshot of that card |
 
 Installed 2026-12-17 23:53 on the owner's word: the two files copied, `systemctl restart hue-strips` only (diyHue kept running, same PID). Way back: copy `hue_strips.py` and `page.html` from the backup folder, restart hue-strips.
+
+## A priority with every frame to the boards, 2026-12-18 (NOT on the Pi yet; test `tests/test_hue_strips_frame_prio.py`)
+| # | File | Change | Why |
+|---|---|---|---|
+| P1 | /opt/hue-strips/hue_strips.py | `ddp_header()` / `FRAME_PRIO = 10`: every DDP frame to a board (`Strip.push`, `push_gradient`) carries priority 10 in the header's 4-byte timecode (`'P'`, 10, `~10`, `'R'`; header 14 bytes, flag 0x51) | Owner's design 2026-12-18: the boards show one sender at a time and decide by this number (0 the best, 20 the last). The TV app sends 5 with its picture and 20 with the black it sends while the picture is withheld, so the Sync Box colours get the strips then. Boards on firmware before 2026-12-18 skip the timecode: the same colours as before |

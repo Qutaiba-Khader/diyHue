@@ -493,6 +493,21 @@ BACK_CH = ranges(117, {1: [(47, 61)], 2: [(29, 46)], 3: [(15, 28)], 4: [(6, 14)]
 WALL_CH = ranges(158, {0: [(1, 69)], 1: [(70, 100)], 2: [(101, 157)]})
 
 
+# The priority every frame to a board carries (owner 2026-12-18): a board shows one sender at a time and decides by
+# this number, 0 the best, 20 the last (the boards' firmware FrameOwner.h). The TV app sends 5 with its picture and 20
+# with the black it sends while the picture is withheld; this program sends 10, so the Sync Box colours get the strips
+# when the TV app has no picture and give them back at its first picture. It travels in the DDP header's optional
+# 4-byte timecode (flag 0x10): 'P', n, ~n, 'R'. Firmware before this skips the timecode.
+FRAME_PRIO = 10
+
+
+def ddp_header(seq, w16, n, prio=FRAME_PRIO):
+    """The DDP header of one whole frame of n data bytes: version 1 + PUSH + timecode, sequence, data type (0x0C =
+    16-bit RGB, 0x01 = 8-bit), output 1, offset 0, length, then the priority in the timecode."""
+    return bytes([0x51, seq, 0x0C if w16 else 0x01, 0x01, 0, 0, 0, 0, (n >> 8) & 0xFF, n & 0xFF,
+                  0x50, prio, prio ^ 0xFF, 0x52])
+
+
 class Strip:
     def __init__(self, name, model, port, board, npoints, led_map, gradient_leds=0, total_leds=0):
         self.name, self.model, self.port, self.board, self.n = name, model, port, board, npoints
@@ -525,7 +540,7 @@ class Strip:
                 else:
                     px[3 * i:3 * i + 3] = bytes(max(0, min(255, int(v + 0.5))) for v in c)
         self.seq = (self.seq + 1) & 0x0F or 1
-        hdr = bytes([0x41, self.seq, 0x0C if w16 else 0x01, 0x01, 0, 0, 0, 0, (len(px) >> 8) & 0xFF, len(px) & 0xFF])
+        hdr = ddp_header(self.seq, w16, len(px))
         try:
             self.sock.sendto(hdr + px, self.board)
         except OSError:
@@ -546,7 +561,7 @@ class Strip:
             else:
                 px[3 * i:3 * i + 3] = bytes(max(0, min(255, int(v + 0.5))) for v in c)
         self.seq = (self.seq + 1) & 0x0F or 1
-        hdr = bytes([0x41, self.seq, 0x0C if w16 else 0x01, 0x01, 0, 0, 0, 0, (len(px) >> 8) & 0xFF, len(px) & 0xFF])
+        hdr = ddp_header(self.seq, w16, len(px))
         try:
             self.sock.sendto(hdr + px, self.board)
         except OSError:
