@@ -8,11 +8,12 @@ Streaming: diyHue sends UDP [point, r, g, b]... to the light's ip:port; this pro
 strip's LEDs (owner's 8 ray-channel ranges) and sends one DDP frame to the board (UDP 4048).
 Outside streaming (Hue app on/off/colour) it answers the native_multi HTTP API (/detect, /state).
 
-Box colours (2026-12-11): the Hue Sync Box knows nothing about the TV's saturation, brightness or HDR, so its
-stream is washed out and always bright. The stream's points (never the Hue app's colours) pass through `Box`
-before they become DDP: gamma, saturation, brightness scale and a brightness CEILING, one set for SDR and one for
-HDR. The TV app sets them over HTTP on the LAN: GET/PUT http://<pi>:8098/box with the header X-Box-Token (see
-README.md). Off (the default) = the stream goes out untouched, exactly as before.
+The TV app's own colour processing (2026-12-12): the Hue Sync Box knows nothing about the TV's colour settings, so
+the stream's points (never the Hue app's colours) pass through `Box.apply` before they become DDP. The formula is
+read from the TV app (GET :8099/api/colour-pipeline, every 2 s). The page and the TV app reach this program over
+HTTP on the LAN: GET/PUT http://<pi>:8098/box with the header X-Box-Token (see README.md).
+(Until 2026-12-17 there were also hand-set SDR / HDR sets, a live scale and a strip dimmer here; nothing used them
+since 2026-12-12 and they are deleted. PUT /box still takes their old keys and drops them: OLD_KEYS.)
 
 Colours for each type (2026-12-13): every content type (SDR, HDR10, HLG, HDR10+, HDR xbox) has its own values
 (tv_colour.TYPE_KEYS: colour strength, eight colours with strength and lean, warmth, keep white, brightness, faint
@@ -37,26 +38,10 @@ TYPES_FILE = os.environ.get("HUE_STRIPS_TYPES_FILE", os.path.join(HERE, "colour-
 TYPES_TODAY_FILE = os.environ.get("HUE_STRIPS_TYPES_TODAY_FILE", os.path.join(HERE, "colour-types-today.json"))   # "Reset" goes back to these
 FRAME_FILE = os.environ.get("HUE_STRIPS_FRAME_FILE", "/run/diyhue-lastframe.json")   # diyHue: what the box sends, twice a second
 
-# One set of box adjustments: name -> (lowest, highest, default). All whole numbers.
-#   sat    saturation gain in % (100 = as sent, 0 = grey, 300 = three times as far from grey)
-#   bri    brightness scale in % (100 = as sent, up to 200 = twice as bright, clipped at full)
-#   cap    brightness CEILING in % of full: only colours above it are brought down to it, the rest stay
-#   gamma  gamma x 100 (100 = none; above 100 darkens the mid tones)
-#   black  black level removed first (0-60 of 255): the grey the box adds under HDR goes back to black (0 = none)
-#   r o y g c b m   saturation per colour in % (red, orange, yellow, green, cyan, blue, magenta), on top of sat
-SET_KEYS = {"sat": (0, 300, 100), "bri": (0, 200, 100), "cap": (1, 100, 100), "gamma": (50, 300, 100),
-            "black": (0, 60, 0), "r": (0, 300, 100), "o": (0, 300, 100), "y": (0, 300, 100), "g": (0, 300, 100),
-            "c": (0, 300, 100), "b": (0, 300, 100), "m": (0, 300, 100)}
-HUE_KEYS = ("r", "o", "y", "g", "c", "b", "m")
-HUE_ANCHORS = (0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 300.0)   # degrees of the seven colours above
 TV_IP = os.environ.get("HUE_STRIPS_TV_IP", "192.168.1.130")
-STRIP_GAMMA = 2.2      # the boards' gamma: a factor on the colour values dims the light by factor ** 2.2
-# Brightness in light (owner 2026-12-11: the box brightness, the set's brightness and the picture level together took
-# the strips to zero). The three are one dimmer: box (0-200 -> 0-1) x set bri x picture level, in LIGHT, like the
-# Philips lights, never under minLevel %. The box already scaled the values it sent, so that is undone first.
-MIN_LEVEL = (0, 50, 10)
-LIVE_HOLD_S = 10.0     # a live scale older than this is dropped (the TV app stopped): back to 100 %
-LIVE_TAU_S = 0.4       # the live scale glides to its new value with this time constant (no visible steps)
+# keys of the hand-set formulas and the strip dimmer (deleted 2026-12-17): a PUT or a saved file that still names one
+# is taken, the key is dropped (an older TV app sends "active" and "live" every few seconds)
+OLD_KEYS = ("enabled", "philips", "fromTv", "active", "followBox", "lightBri", "minLevel", "sdr", "hdr", "live")
 
 
 # owner 2026-12-12: one tile per content type; a lit tile = the Sync Box colours follow the TV app's formula while that
@@ -206,172 +191,52 @@ class Types:
 
 
 def default_params():
-    one = {k: v[2] for k, v in SET_KEYS.items()}
-    return {"enabled": False, "philips": False, "fromTv": True, "syncTypes": dict(SYNC_TYPES_DEFAULT), "briSync": False, "active": "sdr", "followBox": False, "lightBri": True, "minLevel": MIN_LEVEL[2],
-            "sdr": dict(one), "hdr": dict(one)}
+    return {"syncTypes": dict(SYNC_TYPES_DEFAULT), "briSync": False}
 
 
 def merge_params(cur, body):
-    """A PUT body laid over the current params -> (new params, live or None, error or None). Partial bodies are fine;
-    an unknown key or a value outside its range refuses the whole body (nothing is applied)."""
+    """A PUT body laid over the current params -> (new params, error or None). Partial bodies are fine; an unknown
+    key or a bad value refuses the whole body (nothing is applied). A key of OLD_KEYS is dropped, whatever its value."""
     if not isinstance(body, dict):
-        return None, None, "body: a JSON object"
-    new = {"enabled": cur["enabled"], "philips": cur.get("philips", False), "fromTv": cur.get("fromTv", True),
-           "syncTypes": {**SYNC_TYPES_DEFAULT, **(cur.get("syncTypes") or {})}, "briSync": bool(cur.get("briSync", False)), "active": cur["active"], "followBox": cur.get("followBox", False),
-           "lightBri": cur.get("lightBri", True), "minLevel": cur.get("minLevel", MIN_LEVEL[2]),
-           "sdr": dict(cur["sdr"]), "hdr": dict(cur["hdr"])}
-    live = None
+        return None, "body: a JSON object"
+    new = {"syncTypes": {**SYNC_TYPES_DEFAULT, **(cur.get("syncTypes") or {})}, "briSync": bool(cur.get("briSync", False))}
     for k, v in body.items():
-        if k == "enabled":
+        if k in OLD_KEYS:
+            continue
+        if k == "briSync":   # owner 2026-12-12: the Philips lights' brightness follows the boards' (box model)
             if not isinstance(v, bool):
-                return None, None, "enabled: true or false"
-            new["enabled"] = v
-        elif k == "briSync":   # owner 2026-12-12: the Philips lights' brightness follows the boards' (box model)
-            if not isinstance(v, bool):
-                return None, None, "briSync: true or false"
+                return None, "briSync: true or false"
             new["briSync"] = v
         elif k == "syncTypes":
             if not isinstance(v, dict) or any(t not in SYNC_TYPES or not isinstance(x, bool) for t, x in v.items()):
-                return None, None, "syncTypes: {type: true/false}, types " + ", ".join(SYNC_TYPES)
+                return None, "syncTypes: {type: true/false}, types " + ", ".join(SYNC_TYPES)
             new["syncTypes"].update(v)
-        elif k == "fromTv":   # 2026-12-12: the SDR/HDR formula and the SDR/HDR choice come from the TV app
-            if not isinstance(v, bool):
-                return None, None, "fromTv: true or false"
-            new["fromTv"] = v
-        elif k == "philips":   # 2026-12-12: the formulas on the Philips lights (diyHue forwarding), apart from our strips
-            if not isinstance(v, bool):
-                return None, None, "philips: true or false"
-            new["philips"] = v
-        elif k == "lightBri":
-            if not isinstance(v, bool):
-                return None, None, "lightBri: true or false"
-            new["lightBri"] = v
-        elif k == "minLevel":
-            if isinstance(v, bool) or not isinstance(v, int) or v < MIN_LEVEL[0] or v > MIN_LEVEL[1]:
-                return None, None, "minLevel: a whole number from %d to %d" % MIN_LEVEL[:2]
-            new["minLevel"] = v
-        elif k == "followBox":
-            if not isinstance(v, bool):
-                return None, None, "followBox: true or false"
-            new["followBox"] = v
-        elif k == "active":
-            if v not in ("sdr", "hdr"):
-                return None, None, "active: sdr or hdr"
-            new["active"] = v
-        elif k in ("sdr", "hdr"):
-            if not isinstance(v, dict):
-                return None, None, k + ": a JSON object"
-            for kk, vv in v.items():
-                if kk not in SET_KEYS:
-                    return None, None, k + "." + str(kk) + ": unknown"
-                lo, hi, _ = SET_KEYS[kk]
-                if isinstance(vv, bool) or not isinstance(vv, int) or vv < lo or vv > hi:
-                    return None, None, "%s.%s: a whole number from %d to %d" % (k, kk, lo, hi)
-                new[k][kk] = vv
-        elif k == "live":
-            if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > 100:
-                return None, None, "live: a whole number from 0 to 100"
-            live = v
         else:
-            return None, None, str(k) + ": unknown"
-    return new, live, None
-
-
-def gamma_lut(gamma_x100):
-    """256-entry table for one channel, or None when the gamma is 1 (nothing to do)."""
-    if gamma_x100 == 100:
-        return None
-    g = gamma_x100 / 100.0
-    return [int(255.0 * (v / 255.0) ** g + 0.5) for v in range(256)]
-
-
-def hue_weight(r, g, b, hues):
-    """The per-colour saturation (in %) for this colour's hue, blended between the two nearest of the seven."""
-    mx, mn = max(r, g, b), min(r, g, b)
-    if mx == mn:
-        return 100.0
-    d = float(mx - mn)
-    if mx == r:
-        h = ((g - b) / d) % 6.0
-    elif mx == g:
-        h = (b - r) / d + 2.0
-    else:
-        h = (r - g) / d + 4.0
-    h *= 60.0
-    for i in range(7):
-        a0, a1 = HUE_ANCHORS[i], (HUE_ANCHORS[i + 1] if i < 6 else 360.0)
-        if a0 <= h < a1:
-            t = (h - a0) / (a1 - a0)
-            return hues[i] * (1.0 - t) + hues[(i + 1) % 7] * t
-    return float(hues[0])
-
-
-def adjust_point(r, g, b, lut, sat, k, cap, black=0, hues=None):
-    """One stream colour through the box adjustments, in this order:
-    gamma (per channel) -> saturation -> brightness scale -> ceiling.
-    Saturation moves the two lower channels away from (or towards) the brightest one, so the colour's brightness
-    (its brightest channel) and hue stay. The scale multiplies all three. The ceiling `cap` (0-255) only touches a
-    colour whose brightest channel is above it: that colour is scaled down to the ceiling, hue kept; darker colours
-    pass unchanged ("a ceiling, not lowering everything")."""
-    if black:
-        f = 255.0 / (255 - black)
-        r, g, b = (min(255, int(max(0, c - black) * f + 0.5)) for c in (r, g, b))
-    if lut is not None:
-        r, g, b = lut[r], lut[g], lut[b]
-    if hues is not None:
-        sat = sat * hue_weight(r, g, b, hues) / 100.0
-    m = r if r > g else g
-    if b > m:
-        m = b
-    if m == 0:
-        return 0, 0, 0
-    if sat != 1.0:
-        r = m - (m - r) * sat
-        g = m - (m - g) * sat
-        b = m - (m - b) * sat
-        if r < 0: r = 0
-        if g < 0: g = 0
-        if b < 0: b = 0
-    top = m * k
-    if top > cap:
-        k = cap / m
-    return min(255, int(r * k + 0.5)), min(255, int(g * k + 0.5)), min(255, int(b * k + 0.5))
+            return None, str(k) + ": unknown"
+    return new, None
 
 
 class Box:
-    """The box params, what they come to for the active set, and the cost of applying them."""
+    """The kept params (the types' switches, briSync), the types' values and the cost of applying the formula."""
 
     def __init__(self, path=None):
         self.path = path
         self.lock = threading.Lock()
         self.params = default_params()
-        self.live_target, self.live_now, self.live_at, self.live_t = 100.0, 100.0, 0.0, 0.0
         self.cost_avg_us, self.cost_max_us, self.frames = 0.0, 0.0, 0
         self.saved_error = ""
         self.rec_path, self.rec_file, self.rec_bytes, self.rec_note = None, None, 0, ""
         self.rec_lock = threading.Lock()
         self.types = Types()
-        self._derive()
         if path:
             self.load()
-
-    def _derive(self):
-        s = self.params[self.params["active"]]
-        self._lut = gamma_lut(s["gamma"])
-        self._sat = s["sat"] / 100.0
-        self._k = s["bri"] / 100.0
-        self._cap = s["cap"] * 255.0 / 100.0
-        self._black = s.get("black", 0)
-        hv = [s.get(k, 100) for k in HUE_KEYS]
-        self._hues = None if all(v == 100 for v in hv) else hv
 
     def load(self):
         try:
             with open(self.path) as f:
-                new, _, err = merge_params(default_params(), json.load(f))
+                new, err = merge_params(default_params(), json.load(f))
             if err is None:
                 self.params = new
-                self._derive()
             else:
                 self.saved_error = "saved params ignored: " + err
         except FileNotFoundError:
@@ -426,10 +291,9 @@ class Box:
             self.rec_file.write(line)
             self.rec_bytes += len(line)
 
-    def put(self, body, now=None):
+    def put(self, body):
         """Applies a PUT body; returns the refusal or None. Only a real change of the kept params is written to disk
-        (the live scale never is: the TV sends it several times a second)."""
-        now = time.monotonic() if now is None else now
+        (an older TV app's body of old keys changes nothing and writes nothing)."""
         rec = None
         if isinstance(body, dict) and "record" in body:
             body = dict(body)
@@ -448,7 +312,7 @@ class Box:
                     return "syncTypes: {type: true/false}, types " + ", ".join(SYNC_TYPES)
                 body["syncTypes"] = {**st, **ons}
         with self.lock:
-            new, live, err = merge_params(self.params, body)
+            new, err = merge_params(self.params, body)
             if err:
                 return err
             if tvals:
@@ -456,41 +320,12 @@ class Box:
                 if err:   # in use, but not on the disk: the page must say so
                     if new != self.params:
                         self.params = new
-                        self._derive()
                         self.save()
                     return err
             if new != self.params:
                 self.params = new
-                self._derive()
                 self.save()
-            if live is not None:
-                self.live_target, self.live_at = float(live), now
         return self.record(rec) if rec is not None else None
-
-    def _live(self, now):
-        """The live scale now (0-1): glides towards the target; a target nobody refreshed for LIVE_HOLD_S is dropped."""
-        if self.live_target != 100.0 and now - self.live_at > LIVE_HOLD_S:
-            self.live_target = 100.0
-        dt = now - self.live_t
-        self.live_t = now
-        d = self.live_target - self.live_now
-        if d:
-            if dt <= 0 or abs(d) < 0.05:
-                if abs(d) < 0.05:
-                    self.live_now = self.live_target
-            else:
-                self.live_now += d * (1.0 - math.exp(-dt / LIVE_TAU_S)) if dt < 5 else d
-        return self.live_now / 100.0
-
-    def dimmer(self, live):
-        """-> (factor on the values, the light in %, the box's own scale or None). Old way (lightBri off): set bri x
-        picture level on the values (the boards' gamma turns 40 % into 13 % light). Caller holds the lock."""
-        if not self.params.get("lightBri", True):
-            return self._k * live, round((self._k * live) ** STRIP_GAMMA * 100), None
-        b = SYNCBOX.snapshot().get("brightness")
-        kb = min(1.0, max(0.02, b / 200.0)) if isinstance(b, (int, float)) and b > 0 else 1.0
-        light = max(kb * self._k * live, self.params.get("minLevel", MIN_LEVEL[2]) / 100.0)
-        return light ** (1.0 / STRIP_GAMMA) / kb, round(light * 100), round(kb * 100)
 
     def apply(self, points, now=None):
         """The stream's points -> the points to show, or None when the box adjustments are off (show them as sent)."""
@@ -519,15 +354,11 @@ class Box:
         if us > self.cost_max_us:
             self.cost_max_us = us
         return out
-        # 2026-12-13: the old formula path that stood here (adjust_point with the page's values and the live
-        # "picture level") was unreachable since 2026-12-12 and is removed; the page marks those parts "Not used".
 
     def status(self, strips, now=None):
         now = time.monotonic() if now is None else now
         with self.lock:
             params = json.loads(json.dumps(self.params))
-            live = round(self.live_now)
-            _f, light, boxpct = self.dimmer(self.live_now / 100.0)
         rows = []
         for st in strips:
             with st.lock:
@@ -542,9 +373,7 @@ class Box:
             today = {t: dict(v, on=True) for t, v in self.types.today.items()}
             terr = self.types.error
         return {"params": params, "types": types, "typesToday": today, "typesError": terr, "syncbox": SYNCBOX.snapshot(),
-                "status": {"streaming": any(r["streaming"] for r in rows), "live": live,
-                           "light": {"pct": light, "box": boxpct, "set": round(self._k * 100), "picture": live,
-                                     "min": params.get("minLevel", MIN_LEVEL[2])},
+                "status": {"streaming": any(r["streaming"] for r in rows),
                            "costUs": {"avg": round(self.cost_avg_us, 1), "max": round(self.cost_max_us, 1)},
                            "frames": self.frames, "error": self.saved_error,
                            "record": {"on": self.rec_file is not None, "bytes": self.rec_bytes, "file": self.rec_path or "",
@@ -571,8 +400,7 @@ def parse_specs(spec):
 
 class SyncBox:
     """Reads the Hue Sync Box's own local API every few seconds (read-only): what comes in on HDMI (size, rate,
-    SDR / HDR...), the input, the sync mode and intensity, its brightness. With the box params' followBox on, the
-    active set follows the box's content format (HDR anything -> "hdr", else "sdr")."""
+    SDR / HDR...), the input, the sync mode and intensity, its brightness."""
 
     def __init__(self, url=None, token_file=None, every=30.0):  # was 2 s; slowed 2026-12-12 (box drops the stream under frequent polls?)
         self.url, self.token_file, self.every = url or SYNCBOX_URL, token_file or SYNCBOX_TOKEN_FILE, every
@@ -612,7 +440,7 @@ class SyncBox:
         with self.lock:
             return dict(self.info)
 
-    def loop(self, box):
+    def loop(self):
         while True:
             new = self.read_once()
             with self.lock:
@@ -620,11 +448,6 @@ class SyncBox:
                     self.info = new
                 else:   # keep the last good reading, mark it stale
                     self.info = dict(self.info, ok=False, error=new["error"])
-            if new["ok"] and box.params.get("followBox"):
-                want = "hdr" if "HDR" in new["content"]["format"].upper() or "HLG" in new["content"]["format"].upper() \
-                    or "DOLBY" in new["content"]["format"].upper() else "sdr"
-                if box.params["active"] != want:
-                    box.put({"active": want})
             time.sleep(self.every)
 
 
@@ -778,39 +601,6 @@ STRIPS = [
     Strip("Wall light", "LCX004", 2102, ("192.168.1.245", 4048), 3,
           [[c] if c >= 0 else [] for c in WALL_CH]),
 ]
-
-
-TV_SET_KEYS = {"Sat": "sat", "Bri": "bri", "Cap": "cap", "Gamma": "gamma", "Black": "black", "R": "r", "O": "o",
-               "Y": "y", "G": "g", "C": "c", "B": "b", "M": "m"}
-
-
-def pull_from_tv_once():
-    """At start, once (backup for a missed push): with fromTv on, read the TV app's SDR/HDR formula and its choice from
-    its /api/state. TV not answering for 2 minutes: keep the saved values and stop trying."""
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        if not BOX.params.get("fromTv", True):
-            return
-        try:
-            with urllib.request.urlopen("http://%s:8099/api/state" % TV_IP, timeout=4) as r:
-                full = json.load(r)
-            s = full["box"]["settings"]
-            body = {}
-            for side in ("Sdr", "Hdr"):
-                one = {pk: int(s["box" + side + tk]) for tk, pk in TV_SET_KEYS.items() if ("box" + side + tk) in s}
-                if one:
-                    body[side.lower()] = one
-            if s.get("boxSetAuto"):   # the set follows the TV's own HDR flag (HLG included)
-                body["active"] = "hdr" if (full.get("tvFollow") or {}).get("tvHdr") == 1 else "sdr"   # 1 / 0 / -1 (unknown = sdr, as the TV)
-            elif s.get("boxSet") in ("sdr", "hdr"):
-                body["active"] = s["boxSet"]
-            if BOX.params.get("followBox"):
-                body.pop("active", None)   # the Sync Box decides
-            err = BOX.put(body) if body else None
-            print("pulled the SDR/HDR formula from the TV app" + (": refused " + err if err else ""), flush=True)
-            return
-        except Exception:
-            time.sleep(10)
 
 
 TV_SPEC = {"spec": None, "version": None, "at": None, "key": None}   # "at": time.monotonic() of the TV app's last good answer
@@ -1478,14 +1268,6 @@ def make_box_handler(box, strips, token):
             except ValueError:
                 self.reply(400, {"error": "body: not JSON"})
                 return
-            # owner 2026-12-12: one switch (fromTv). On: the TV app's SDR/HDR formula and its SDR/HDR choice are taken.
-            # Off: this page's own values and choice are kept, and the TV's are dropped.
-            if isinstance(body, dict) and self.client_address[0] == TV_IP and not box.params.get("fromTv", True):
-                body = {k: v for k, v in body.items() if k not in ("sdr", "hdr", "active")}
-            # owner 2026-12-12: who decides SDR/HDR - the TV (default) or the Sync Box (followBox). Box picked: the TV's
-            # choice is dropped. (The box does not recognise HLG: it reports SDR.)
-            if isinstance(body, dict) and self.client_address[0] == TV_IP and box.params.get("followBox"):
-                body = {k: v for k, v in body.items() if k != "active"}
             if isinstance(body, dict) and "pcKeepalive" in body:
                 on = body.pop("pcKeepalive")
                 if not isinstance(on, bool):
@@ -1527,9 +1309,8 @@ if __name__ == "__main__":
         threading.Thread(target=udp_loop, args=(st,), daemon=True).start()
         srv = ThreadingHTTPServer(("127.0.0.1", st.port), make_handler(st))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-    threading.Thread(target=SYNCBOX.loop, args=(BOX,), daemon=True).start()
+    threading.Thread(target=SYNCBOX.loop, daemon=True).start()
     threading.Thread(target=leds16_loop, daemon=True).start()
-    threading.Thread(target=pull_from_tv_once, daemon=True).start()
     threading.Thread(target=tv_spec_loop, daemon=True).start()
     threading.Thread(target=board_bri_loop, daemon=True).start()
     threading.Thread(target=LIFT_FOLLOW.loop, daemon=True).start()

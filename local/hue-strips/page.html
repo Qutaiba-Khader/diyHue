@@ -28,7 +28,6 @@ section.dead{border:1px solid #7a2630;background:#1f1316;opacity:.6}
 section.hdr{background:#1d1730;border-color:#3b2a52}
 .cap{margin:0;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 h2{margin:0;font-size:20px;font-weight:700}
-.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center}.mini.acc{background:var(--accbg)}.mini.acc span,.mini.acc b{color:var(--acc)}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .tile{background:var(--tile);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-width:0}
 .tile b{font-size:17px;font-weight:600;overflow-wrap:anywhere}
@@ -177,21 +176,6 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
  <div class="types" role="group" aria-label="Philips lights brightness"><button type="button" id="briTile">Follows the boards</button></div>
 </section>
 
-<section aria-labelledby="lbT" class="dead">
- <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h2 id="lbT">Strip brightness</h2><span class="deadtag">✖ Not used — old idea, replaced 2026-12-12</span></div>
- <span class="sub">Brightness now follows the Sync Box formula on the boards (box kept at 50 %). Nothing here changes the light.</span>
- <div class="grid4">
-  <div class="mini"><span>Box</span><b id="lbBox">–</b></div>
-  <div class="mini"><span>Set</span><b id="lbSet">–</b></div>
-  <div class="mini"><span>Picture</span><b id="lbPic">–</b></div>
-  <div class="mini acc"><span>Light</span><b id="lbOut">–</b></div>
- </div>
- <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">Dim like the Philips lights</b><span class="sub">Off = the old way: 30 % on the box slider gave 7 % light</span></div>
-  <button class="sw" id="lb" type="button" aria-pressed="false" aria-label="Dim like the Philips lights"><i></i></button></div>
- <div class="hue"><span class="n">Lowest brightness<br><span class="sub">never darker than this</span></span>
-  <button class="pm s" type="button" id="minD" aria-label="Lowest brightness down"></button><span class="v" id="minV" style="width:60px">–</span>
-  <button class="pm s" type="button" id="minU" aria-label="Lowest brightness up"></button></div>
-</section>
 
 
 <section aria-labelledby="brT">
@@ -228,7 +212,7 @@ const $=id=>document.getElementById(id);
 let P=null,busy=false,timer=null;
 let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={},tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cpsFor=null;
 const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="${d}"/></svg>`,MINUS=ic('M5 12h14'),PLUS=ic('M5 12h14M12 5v14');
-$('minD').innerHTML=MINUS;$('minU').innerHTML=PLUS;
+
 const stepRow=(k,cls)=>{const S=STEP[k];return `<button class="pm s" type="button" data-k="${k}" data-d="-1" aria-label="${S[0]} less">${MINUS}</button><span class="val${cls||''}" id="v-${k}">–</span><button class="pm s" type="button" data-k="${k}" data-d="1" aria-label="${S[0]} more">${PLUS}</button>`};
 $('rowsC').innerHTML=COL.map(([k,n,l,r])=>`<div class="rw"><div><span class="two" aria-hidden="true"><i id="cb-${k}"></i><i id="ca-${k}"></i></span><button type="button" class="nm" data-open="${k}" aria-expanded="false" aria-controls="lr-${k}"><b>${n}</b><small id="lt-${k}">no lean</small></button>${stepRow(k)}</div><div class="lean" id="lr-${k}" hidden><button type="button" data-lean="${k}" data-d="-5" aria-label="Lean ${n} toward ${l}">← ${l}</button><button type="button" data-lean="${k}" data-d="5" aria-label="Lean ${n} toward ${r}">${r} →</button></div></div>`).join('');
 $('rowsW').innerHTML=Object.keys(WHOLE).map(k=>`<div class="rw p"><div><span class="nm"><b>${WHOLE[k][0]}</b><small>${WHOLE[k][1]}</small></span>${stepRow(k,' w')}</div></div>`).join('');
@@ -280,8 +264,6 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
  else if(b.id==='kw'){if(T)setTy(sel,{keepWhite:!T[sel].keepWhite})}
  else if(b.id==='tyReset'){if(T&&TODAY&&TODAY[sel])setTy(sel,Object.assign({},TODAY[sel]),NAMES[sel]+" is back to today's values")}
  else if(b.id==='undo'){const x=hist.pop();if(x&&T){sel=x[0];openCol=null;setTy(x[0],x[1],'Last change undone',true)}}
- else if(b.id==='lb')put({lightBri:!(P.params.lightBri??true)});
- else if(b.id==='minD'||b.id==='minU')put({minLevel:Math.max(0,Math.min(50,(P.params.minLevel??10)+(b.id==='minU'?5:-5)))});
  else if(b.id==='briTile')put({briSync:!P.params.briSync});
  else if(b.id==='rec')put({record:!P.status.record.on});
  else if(b.id==='ka'){const k=(P.bridge||{}).keepalive;if(k!=null)put({pcKeepalive:k>=15})}});
@@ -302,8 +284,6 @@ $('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
  $('nowWhy').className='pill'+(dead?' bad':' on');
  const c=s.content||{},fmt=(c.format||'').toUpperCase();
  $('sbSig').textContent=c.width?(fmt||'–'):'nothing';$('sbIn').textContent=s.inputName||s.input||'–';
- const L=st.light||{};$('lbBox').textContent=L.box!=null?L.box+' %':'–';$('lbSet').textContent=(L.set??'–')+' %';$('lbPic').textContent=(L.picture??'–')+' %';$('lbOut').textContent=(L.pct??'–')+' %';
- $('lb').setAttribute('aria-pressed',p.lightBri!==false);$('minV').textContent=(p.minLevel??10)+' %';
  const on=!!s.syncActive;$('syncPill').className='pill'+(on?' on':'');$('syncTxt').textContent=s.ok===false?'Box not answering':(on?'Sync on':'Sync off');
  const first=(st.strips||[]).find(x=>x.streaming)||(st.strips||[])[0];$('before').innerHTML=sws(first&&first.in);$('after').innerHTML=sws(first&&first.out);
  $('outs').innerHTML=(st.strips||[]).map(x=>`<div class="out"><div class="row"><b>${x.name}</b><span class="rate">${x.streaming?Math.round(x.fpsOut)+'/s':'idle'}</span></div><span class="lbl">from the box</span><div class="sws" aria-hidden="true">${sws(x.in)}</div><span class="lbl">to the strip</span><div class="sws" aria-hidden="true">${sws(x.out)}</div></div>`).join('')+
