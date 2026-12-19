@@ -1,0 +1,31 @@
+{
+  "name": "hue-strips",
+  "level": "quick",
+  "source": [
+    "local/hue-strips/hue_strips.py",
+    "local/hue-strips/tv_colour.py"
+  ],
+  "exclude": [
+    "tests/**/*.py",
+    "tools/flow/**"
+  ],
+  "tests": [
+    "tests/test_hue_strips_*.py"
+  ],
+  "maps": "docs/flow-map",
+  "index": "docs/FLOW-MAP.md",
+  "lanes": [
+    {
+      "name": "python",
+      "adapter": "coverage-py",
+      "python": "/root/.cache/hue-strips-flow/venv/bin/python",
+      "test_args": "-m unittest discover -s tests -p 'test_hue_strips_*.py'",
+      "command_files": "/root/.cache/hue-strips-flow/venv/bin/python -m unittest {files}",
+      "coverage_source": "local/hue-strips",
+      "timeout_s": 600,
+      "tests": [
+        "tests/test_hue_strips_*.py"
+      ]
+    }
+  ]
+}

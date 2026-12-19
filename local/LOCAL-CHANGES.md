@@ -118,3 +118,27 @@ Tests: tests/test_hue_strips_app_as_sent.py (5); test_hue_strips_old_keys.py fol
 - P4. A control another setting overrides is greyed with its reason: the "Lift dim colours" row is disabled
   while "Follow the TV picture" is on (`order` 0: the TV's level sets the lift, `LiftFollow.step`), and every
   value of a type that is switched off is greyed (still editable, used once the type is on).
+
+## hue-strips: profiles for each type, and one place for "overridden" marks (2026-12-19)
+
+- Q1. Profiles (owner's design, board 4). A profile is a kept copy of one content type's values; each type has
+  its own list (12 at most) and always at least one. The values in use stay in `colour-types.json` and change
+  live as before; `colour-profiles.json` (new, beside it; `HUE_STRIPS_PROFILES_FILE`) holds the profiles and
+  which one each type uses. The first start writes it with profile "1" of every type = the values in use then,
+  untouched. `PUT /box {"profile": {"type", "op", "name", "to", "toType"}}`, op = use | save | revert | new |
+  rename | copy | delete; `GET /box` answers `profiles` (in use, the names of the values that differ from it,
+  the list) and `profilesError`. Delete never takes the last profile of a type nor the one in use, and the page
+  asks first. The type's on/off switch is not part of a profile. A profiles file that cannot be read is put
+  aside as `colour-profiles.json.unusable`, never written over. Start-up reading is one function, `load_saved`.
+- Q2. Page: section "Profiles for <type>" under the type tiles: tap a profile = on the lights at once (asks when
+  changes are not saved), "Save" / "Save here", "Back to saved", "New profile from the current values", and
+  per profile Rename, Copy to another type, Delete. The type tiles show the profile in use (`*` = not saved).
+- Q3. Sweep of settings that cancel or need each other (table in `docs/flow-map/deps.md`). The page decides
+  every grey mark in one function, `marks()`, and the tests run that very function with Node against the
+  service for every mix. New marks: a type's values grey with the reason while the TV app is silent or while
+  its own stream goes out as sent; "Keep white" closed at 6500 K; "Follows the boards" says when no board is
+  read; the lift row is live again (and "Follow" says so) while the TV's level cannot be read.
+- Q4. Flow map (skill `flowmap`, level quick: the code from before today is in `docs/flow-map/ledger.json`):
+  `python3 tools/flow/flowmap.py check`. Needs a Python with `coverage` (here `/root/.cache/hue-strips-flow/venv`,
+  set in `flowmap.json`) and Node for the page tests. Tests: `tests/test_hue_strips_profiles.py`,
+  `tests/test_hue_strips_marks.py`.

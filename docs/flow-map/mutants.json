@@ -1,0 +1,154 @@
+[
+ {
+  "id": "G-PROF-last",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if len(rows) < 2:",
+  "replace": "if len(rows) < 1:"
+ },
+ {
+  "id": "G-PROF-inuse",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if one[\"active\"] == row[\"name\"]:\n                    return \"profile: this one is in use",
+  "replace": "if False:\n                    return \"profile: this one is in use"
+ },
+ {
+  "id": "G-PROF-max",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if len(rows) >= PROFILE_MAX:",
+  "replace": "if False:"
+ },
+ {
+  "id": "G-PROF-dupname",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if any(r[\"name\"].lower() == new.lower() for r in rows):",
+  "replace": "if False:"
+ },
+ {
+  "id": "C-PROF-01",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "diff = sorted(k for k in live[t] if live[t][k] != cur[\"values\"].get(k))",
+  "replace": "diff = sorted(k for k in live[t] if k != 'bri' and live[t][k] != cur[\"values\"].get(k))"
+ },
+ {
+  "id": "G-DEP-typeoff",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if not {**SYNC_TYPES_DEFAULT, **(BOX.params.get(\"syncTypes\") or {})}.get(gate, False):",
+  "replace": "if False:"
+ },
+ {
+  "id": "G-DEP-tvsilent",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "s = tv_spec(now)\n    if s is None:\n        return None\n    if BOX.params.get(\"appAsSent\")",
+  "replace": "s = tv_spec(now) or NEUTRAL_SPEC\n    if BOX.params.get(\"appAsSent\")",
+  "redundant": "with the TV app silent tv_type_gate() is None too, and the type-switch check below returns None for a gate of None: either guard alone sends the colours as sent"
+ },
+ {
+  "id": "G-DEP-assent-switch",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if BOX.params.get(\"appAsSent\") and app_sends(now):\n        return None\n    gate",
+  "replace": "if app_sends(now):\n        return None\n    gate"
+ },
+ {
+  "id": "G-DEP-assent-sender",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if BOX.params.get(\"appAsSent\") and app_sends(now):\n        return None\n    gate",
+  "replace": "if BOX.params.get(\"appAsSent\"):\n        return None\n    gate"
+ },
+ {
+  "id": "G-DEP-follow-lift",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "e = solve_lift(tops, want) if max(tops) > tv_colour.LIFT_FROM else self.target",
+  "replace": "e = fixed"
+ },
+ {
+  "id": "G-DEP-order-lift",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if order:   # the curve stays as set",
+  "replace": "if False:   # the curve stays as set"
+ },
+ {
+  "id": "G-DEP-stale-lift",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "goal, ggoal = (self.target, self.gain_target) if fresh else (fixed, 1.0)",
+  "replace": "goal, ggoal = (self.target, self.gain_target) if self.target is not None else (fixed, 1.0)"
+ },
+ {
+  "id": "G-DEP-apl-order",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "            if ty.get(\"apl\"):\n                prep.lift = LIFT_FOLLOW.frame(",
+  "replace": "            if True:\n                prep.lift = LIFT_FOLLOW.frame(",
+  "redundant": "two guards each keep the fixed lift alone while Follow is 0: this branch, and LiftFollow.wanted returning 0 so no level is read and frame() glides to the fixed lift with gain 1"
+ },
+ {
+  "id": "G-DEP-warm-kw",
+  "file": "local/hue-strips/tv_colour.py",
+  "find": "P.wp = bool(t[\"keepWhite\"]) and any(x != 1 for x in P.gains)",
+  "replace": "P.wp = any(x != 1 for x in P.gains)"
+ },
+ {
+  "id": "G-DEP-boards-bri",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if not BOX.params.get(\"briSync\") or BOARD_BRI[\"pct\"] is None:",
+  "replace": "if BOARD_BRI[\"pct\"] is None:"
+ },
+ {
+  "id": "G-DEP-measure",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "        self.on = bool(on)\n        return None",
+  "replace": "        self.on = True\n        return None"
+ },
+ {
+  "id": "C-DEP-01",
+  "file": "local/hue-strips/page.html",
+  "find": ":!j.tvtype?{dead:true,",
+  "replace": ":false?{dead:true,"
+ },
+ {
+  "id": "C-DEP-02",
+  "file": "local/hue-strips/page.html",
+  "find": "lift:p.apl&&!p.order&&!stale?",
+  "replace": "lift:p.apl&&!p.order?"
+ },
+ {
+  "id": "C-DEP-03",
+  "file": "local/hue-strips/page.html",
+  "find": "kw:p.warm===6500?",
+  "replace": "kw:p.warm>=6500?"
+ },
+ {
+  "id": "U-DEP-01",
+  "file": "local/hue-strips/page.html",
+  "find": "$('kw').disabled=M.kw.dead;",
+  "replace": ""
+ },
+ {
+  "id": "U-DEP-02",
+  "file": "local/hue-strips/page.html",
+  "find": "$('ka').disabled=ka==null;",
+  "replace": ""
+ },
+ {
+  "id": "U-DEP-03",
+  "file": "local/hue-strips/page.html",
+  "find": "&&ty===j.tvgate&&",
+  "replace": "&&"
+ },
+ {
+  "id": "U-PROF-01",
+  "file": "local/hue-strips/page.html",
+  "find": "$('pfNew').disabled=q.list.length>=12;",
+  "replace": "$('pfNew').disabled=q.list.length>=13;"
+ },
+ {
+  "id": "U-PROF-02",
+  "file": "local/hue-strips/page.html",
+  "find": "if(!confirm('Delete profile '+d.pdel+' of '+NAMES[sel]+'? This cannot be undone.'))return true;",
+  "replace": ""
+ },
+ {
+  "id": "U-PROF-03",
+  "file": "local/hue-strips/page.html",
+  "find": "n=esc(r.name)",
+  "replace": "n=r.name"
+ }
+]

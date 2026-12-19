@@ -24,3 +24,4 @@ BridgeEmulator/cert.pem
 *.css
 *.webp
 BridgeEmulator/flaskUI/templates/index.html
+.flow/

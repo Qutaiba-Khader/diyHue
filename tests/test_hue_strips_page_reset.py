@@ -35,10 +35,12 @@ class PageReset(unittest.TestCase):
             self.assertEqual((int(lo), int(hi), int(default)), tuple(tv_colour.TYPE_KEYS[key]), key)
 
     def test_lift_row_is_dead_while_the_tv_level_sets_it(self):
-        self.assertIn("const liftDead=!!p.apl&&!p.order", PAGE)                    # order 0 only: hue_strips LiftFollow.step
+        # 2026-12-19: the rule itself lives in the page's marks(), checked against the service in test_hue_strips_marks
+        self.assertIn("lift:p.apl&&!p.order&&!stale?{dead:true,why:'✖ Off while Follow the TV picture is on'}", PAGE)
+        self.assertIn("const liftDead=M.lift.dead,", PAGE)
         self.assertIn("lr.querySelectorAll('button').forEach(b=>b.disabled=liftDead)", PAGE)
         self.assertIn("Off while Follow the TV picture is on", PAGE)
-        self.assertIn(".classList.toggle('typeoff',!p.on)", PAGE)
+        self.assertIn(".classList.toggle('typeoff',M.type.dead)", PAGE)
 
     def test_lift_steps_pass_through_61_and_100(self):
         step = int(re.search(r"lift:\['Lift dim colours','[^']*',(\d+),30,100,100", PAGE).group(1))

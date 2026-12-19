@@ -89,7 +89,17 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
 .rw .val{width:56px;flex:none;text-align:center;font-family:'Space Grotesk',Inter,sans-serif;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
 .rw .val.w{width:66px}.rw .val.ch{color:var(--acc)}
 .rs{width:40px;height:48px;flex:none;border-radius:12px;border:1px solid var(--btnline);background:var(--tile);color:var(--acc);font-size:20px;font-weight:700;cursor:pointer;touch-action:manipulation;padding:0}.rs[hidden]{display:none}
-.rw.deadrow .pm,.rw.deadrow .val,.rw.deadrow .rs{opacity:.35;cursor:default}.rw.deadrow .nm b{color:#8d93a5}.rw.deadrow .nm small{color:#ff9aa5}.typeoff{opacity:.5}
+.sw:disabled{opacity:.4;cursor:default}.rw.deadrow .pm,.rw.deadrow .val,.rw.deadrow .rs{opacity:.35;cursor:default}.rw.deadrow .nm b{color:#8d93a5}.rw.deadrow .nm small{color:#ff9aa5}.typeoff{opacity:.5}
+.pf{background:var(--tile);border:1px solid transparent;border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:8px}
+.pf.use{background:var(--accbg);border-color:var(--acc)}.pf.chd{border-color:#f2c94c}
+.pf>div{display:flex;align-items:center;gap:8px}
+.pf .pu{flex:1;min-width:0;min-height:48px;border:0;background:transparent;color:var(--fg);text-align:left;padding:0 4px;display:flex;align-items:center;gap:10px;cursor:pointer}
+.pf .pu i{width:22px;height:22px;flex:none;border-radius:50%;border:2px solid #5b6278;display:flex;align-items:center;justify-content:center}
+.pf.use .pu i{border-color:var(--acc)}.pf.use .pu i::after{content:'';width:10px;height:10px;border-radius:50%;background:var(--acc)}
+.pf .pu span{min-width:0;display:flex;flex-direction:column}.pf .pu b{font-size:16px;overflow-wrap:anywhere}.pf .pu small{font-size:12px;color:#a5abbc}.pf.chd .pu small{color:#f2c94c}
+.pb{height:48px;flex:none;border-radius:12px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:14px;font-weight:600;padding:0 12px;cursor:pointer;touch-action:manipulation}
+.pb:disabled{background:var(--card);color:#8d93a5;cursor:default}.pb.go{background:#f2c94c;border-color:#f2c94c;color:#141413}.pb.w{width:100%}.pb.dash{border-style:dashed}.pb.del{color:#ff9aa5}.pb.m{width:44px;padding:0;font-size:20px}
+.pf .pm2{flex-direction:column;align-items:stretch;gap:6px}.pf .pm2 .cps{gap:6px}
 #rowsD .rw>div{flex-wrap:wrap;justify-content:flex-end}#rowsD .nm{flex:1 0 100%;padding:4px 0 0}
 .lean{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.lean[hidden]{display:none!important}
 .lean button,.cps button{height:48px;border-radius:12px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;min-width:0}
@@ -150,6 +160,16 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
  </div>
  <span class="sub" id="pvNote" style="color:#b9b3cf" hidden></span>
  <div class="row"><span role="status" id="tyMsg">Every change is saved by itself</span><button type="button" id="undo" disabled>Undo</button></div>
+</section>
+
+<section class="sec" aria-label="Profiles">
+ <button type="button" class="sech" data-sec="P" aria-expanded="true" aria-controls="bodyP"><span><b id="pfT">Profiles</b><small id="sumP">–</small></span><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"></path></svg></button>
+ <div class="secb" id="bodyP">
+  <div class="secb" id="rowsP"></div>
+  <button type="button" class="pb w" id="pfBack" hidden>↺ Back to saved</button>
+  <button type="button" class="pb w dash" id="pfNew">＋ New profile from the current values</button>
+  <span class="sub" id="pfNote" style="color:#a5abbc">A change goes to the lights at once. Save keeps it in the profile.</span>
+ </div>
 </section>
 
 <section class="sec" aria-label="Each colour">
@@ -244,7 +264,7 @@ const DIM={lift:['Lift dim colours','Lower = brighter',3,30,100,100,v=>String(v)
 const STEP={};Object.keys(WHOLE).forEach(k=>STEP[k]=WHOLE[k]);Object.keys(DIM).forEach(k=>STEP[k]=DIM[k]);COL.forEach(c=>STEP[c[0]]=[c[1],'',10,0,300,100,pc]);LIGHTS.forEach(l=>STEP['b_'+l[0]]=[l[1],'',10,0,200,100,pc]);
 const $=id=>document.getElementById(id);
 let P=null,busy=false,timer=null,showNums=false,numsText='';
-let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={},tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cpsFor=null;
+let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={P:true},pfMenu=null,pfCopy=false,pfKey='',tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cpsFor=null;
 const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="${d}"/></svg>`,MINUS=ic('M5 12h14'),PLUS=ic('M5 12h14M12 5v14');
 
 const stepRow=(k,cls)=>{const S=STEP[k];return `<button class="rs" type="button" id="r-${k}" data-reset="${k}" hidden aria-label="${S[0]} back to default" title="Back to default">↺</button><button class="pm s" type="button" data-k="${k}" data-d="-1" aria-label="${S[0]} less">${MINUS}</button><span class="val${cls||''}" id="v-${k}">–</span><button class="pm s" type="button" data-k="${k}" data-d="1" aria-label="${S[0]} more">${PLUS}</button>`};
@@ -265,37 +285,85 @@ function setTy(ty,patch,msg,noHist){if(!T||!T[ty])return;const old=T[ty];if(!noH
 async function send(){if(sending){clearTimeout(timer);timer=setTimeout(send,60);return}if(!dirty)return;const b=dirty;dirty=null;sending=true;const said=tyMsg;
  try{const j=await api({types:b});sending=false;if(!dirty){show(j);tySay(said.indexOf('Saving')===0?'Saved for '+Object.keys(b).map(t=>NAMES[t]).join(', '):said)}}
  catch(e){sending=false;tySay('Not saved: '+e.message,true);if(!dirty){T=null;load()}}}
+// ---- what overrides what (owner 2026-12-19: "a control another one cancels is marked, never left loose"). One place
+// decides every greyed mark and its reason; draw() only shows it. Checked against the service in tests/test_hue_strips_marks.py.
+/*MARKS*/
+function marks(p,j,ty){const sn=j.sender||{},a=j.apl||{},q=j.params||{};
+ const type=!p.on?{dead:true,why:'Off: colours go out as the box sent them'}
+  :!j.tvtype?{dead:true,why:'✖ TV app not answering: colours go out as sent, these values wait'}
+  :q.appAsSent&&sn.streaming&&sn.kind==='tv'?{dead:true,why:'✖ The TV app sends and “colours as it sends them” is on: these values wait'}
+  :{dead:false,why:''};
+ const stale=!!p.apl&&!type.dead&&ty===j.tvgate&&!!sn.streaming&&(a.ageS==null||a.ageS>3);
+ return {type,
+  lift:p.apl&&!p.order&&!stale?{dead:true,why:'✖ Off while Follow the TV picture is on'}:{dead:false,why:''},
+  follow:stale?{dead:true,why:'✖ TV level not read now: the fixed lift is used'}:{dead:false,why:''},
+  kw:p.warm===6500?{dead:true,why:'✖ No effect at 6500 K: white is not moved'}:{dead:false,why:''},
+  bri:q.briSync&&j.boardPct==null?{dead:true,why:'✖ boards not read: brightness untouched'}:{dead:false,why:''}}}
+/*MARKS-END*/
 function draw(){if(!T||!sel)return;const p=T[sel],live=P&&P.tvgate,known=P&&P.tvtype;
  document.querySelectorAll('#tys [data-ty]').forEach(b=>{const k=b.dataset.ty,on=T[k].on,now=live===k;b.setAttribute('aria-pressed',k===sel);b.className=now?'play':on?'on':'';
-  b.lastElementChild.textContent=now?(known===k?'▶ playing now':'▶ type unknown · this one decides'):on?'on':'off'});
+  const q=P&&P.profiles&&P.profiles[k],pn=q?' · '+(q.active.length>8?q.active.slice(0,7)+'…':q.active)+(q.changed.length?' *':''):'';
+  b.lastElementChild.textContent=now?(known===k?'▶ playing'+pn:'▶ type unknown · this one decides'):(on?'on':'off')+pn});
  $('tyName').textContent=NAMES[sel];$('tyOn').setAttribute('aria-pressed',!!p.on);
- $('tyState').textContent=!p.on?'Off: colours go out as the box sent them':live===sel?'Playing now, changes show at once':'Not playing now, changes show when it plays';
+ const M=marks(p,P||{},sel);$('tyState').textContent=M.type.dead?M.type.why:live===sel?'Playing now, changes show at once':'Not playing now, changes show when it plays';
  Object.keys(STEP).forEach(k=>{const S=STEP[k],e=$('v-'+k);e.textContent=S[6](p[k]);e.classList.toggle('ch',p[k]!==S[5]);$('r-'+k).hidden=p[k]===S[5]&&!p['l_'+k]});
  COL.forEach(([k,n,l,r])=>{const v=p['l_'+k];$('lt-'+k).textContent=v?'→ '+(v<0?l:r)+' '+Math.abs(v):'no lean';$('lr-'+k).hidden=openCol!==k;document.querySelector('[data-open="'+k+'"]').setAttribute('aria-expanded',openCol===k)});
  // a control another setting overrides is greyed, with the reason: the lift while the TV's level sets it; every value of a type that is off
- const liftDead=!!p.apl&&!p.order,lr=$('v-lift').closest('.rw');lr.classList.toggle('deadrow',liftDead);lr.querySelectorAll('button').forEach(b=>b.disabled=liftDead);
- lr.querySelector('.nm small').textContent=liftDead?'✖ Off while Follow the TV picture is on':DIM.lift[1];
- ['rowsC','rowsW','rowsD','rowsL'].forEach(id=>$(id).classList.toggle('typeoff',!p.on));
+ const liftDead=M.lift.dead,lr=$('v-lift').closest('.rw');lr.classList.toggle('deadrow',liftDead);lr.querySelectorAll('button').forEach(b=>b.disabled=liftDead);
+ lr.querySelector('.nm small').textContent=liftDead?M.lift.why:DIM.lift[1];
+ $('v-apl').closest('.rw').querySelector('.nm small').textContent=M.follow.dead?M.follow.why:DIM.apl[1];
+ {const kr=$('kw').closest('.rw');kr.classList.toggle('deadrow',M.kw.dead);$('kw').disabled=M.kw.dead;kr.querySelector('.nm small').textContent=M.kw.dead?M.kw.why:'Off = warmth changes white too'}
+ ['rowsC','rowsW','rowsD','rowsL'].forEach(id=>$(id).classList.toggle('typeoff',M.type.dead));$('kw').closest('.rw').classList.toggle('typeoff',M.type.dead);
  $('kw').setAttribute('aria-pressed',!!p.keepWhite);
  const chC=COL.filter(c=>p[c[0]]!==100||p['l_'+c[0]]).map(c=>{const l=p['l_'+c[0]];return c[1]+(p[c[0]]!==100?' '+p[c[0]]+' %':'')+(l?' → '+(l<0?c[2]:c[3]):'')});
  const chL=LIGHTS.filter(l=>p['b_'+l[0]]!==100).map(l=>l[1]+' '+p['b_'+l[0]]+' %');
  $('sumC').textContent=chC.length?chC.join(', '):'No change';
  $('sumW').textContent=['Strength '+p.rich+' %',p.warm+' K','Brightness '+p.bri+' %'].concat(p.white<100?['White '+p.white+' %']:[]).concat(p.keepWhite?[]:['white follows warmth']).join(', ');
  $('sumD').textContent=[p.lift<100?'Lifted '+p.lift:'No lift'].concat(p.apl?['Follows the TV '+p.apl+' %']:[]).concat(p.dark?['Faint light off '+p.dark]:[]).join(', ');
- $('dimNote').textContent=p.apl&&!p.order?'While Follow the TV picture is on, the TV\'s level sets the lift. Set it to Off to use the number above.':p.lift<100?'Example at '+p.lift+': a dim 64 goes out as about '+Math.round(255*Math.pow(64/255,p.lift/100))+'. Full white stays 255.':'At 100 dim colours go out as sent.';
+ $('dimNote').textContent=M.follow.dead?'The TV\'s level is not being read now, so the fixed lift number is used until it comes back.':M.lift.dead?'While Follow the TV picture is on, the TV\'s level sets the lift. Set it to Off to use the number above.':p.lift<100?'Example at '+p.lift+': a dim 64 goes out as about '+Math.round(255*Math.pow(64/255,p.lift/100))+'. Full white stays 255.':'At 100 dim colours go out as sent.';
  $('sumL').textContent='Philips lights · '+(chL.length?chL.join(', '):'No change');
  $('sumR').textContent='From another type, or back to today';
- ['C','W','D','L','R'].forEach(k=>{const o=!!secs[k],h=document.querySelector('[data-sec="'+k+'"]');$('body'+k).hidden=!o;h.setAttribute('aria-expanded',o);h.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')});
+ drawPf();
+ ['P','C','W','D','L','R'].forEach(k=>{const o=!!secs[k],h=document.querySelector('[data-sec="'+k+'"]');$('body'+k).hidden=!o;h.setAttribute('aria-expanded',o);h.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')});
  if(cpsFor!==sel){cpsFor=sel;$('cps').innerHTML=Object.keys(NAMES).filter(k=>k!==sel).map(k=>`<button type="button" data-copy="${k}">${NAMES[k]}</button>`).join('')}
  $('tyReset').textContent='Reset '+NAMES[sel];$('undo').disabled=!hist.length;
  drawPv()}
+// ---- profiles: each type's saved sets of values (PUT /box {"profile": {type, op, name, to, toType}})
+const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const when=t=>{const d=new Date(t*1000),z=n=>String(n).padStart(2,'0');return d.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]+' '+z(d.getHours())+':'+z(d.getMinutes())};
+function drawPf(){const q=P&&P.profiles&&P.profiles[sel];if(!q)return;const ch=q.changed.length,names=q.changed.map(k=>STEP[k]?STEP[k][0]:k==='keepWhite'?'Keep white':k.indexOf('l_')===0?'Lean':k);
+ $('pfT').textContent='Profiles for '+NAMES[sel];$('sumP').textContent='Using '+q.active+(ch?' · '+ch+' change'+(ch>1?'s':'')+' not saved':' · saved');
+ $('pfBack').hidden=!ch;$('pfNew').disabled=q.list.length>=12;$('pfNew').textContent=q.list.length>=12?'✖ 12 profiles is the most for one type':'＋ New profile from the current values';
+ if(pfMenu!==null&&!q.list.some(r=>r.name===pfMenu)){pfMenu=null;pfCopy=false}
+ const key=JSON.stringify([sel,q,pfMenu,pfCopy]);if(key===pfKey)return;pfKey=key;
+ $('rowsP').innerHTML=q.list.map(r=>{const use=r.name===q.active,n=esc(r.name),last=q.list.length<2;
+  const sub=use?(ch?'In use · changed: '+esc([...new Set(names)].slice(0,3).join(', '))+(new Set(names).size>3?'…':''):'In use · saved'):'Saved '+when(r.saved);
+  const save=use?(ch?`<button type="button" class="pb go" data-psave="${n}">💾 Save</button>`:`<button type="button" class="pb" disabled>✓ Saved</button>`):`<button type="button" class="pb" data-psave="${n}">💾 Save here</button>`;
+  const menu=pfMenu!==r.name?'':`<div class="pm2">`+(pfCopy?`<span class="sub">Copy “${n}” to</span><div class="cps">`+Object.keys(NAMES).filter(k=>k!==sel).map(k=>`<button type="button" data-pcopy="${n}" data-to="${k}">${NAMES[k]}</button>`).join('')+`</div>`
+   :`<button type="button" class="pb w" data-pren="${n}">✏️ Rename</button><button type="button" class="pb w" data-pcopyto="${n}">📋 Copy to another type</button><button type="button" class="pb w del" data-pdel="${n}"${use||last?' disabled':''}>${last?'✖ Delete: the last profile stays':use?'✖ Delete: in use, use another one first':'🗑️ Delete'}</button>`)+`</div>`;
+  return `<div class="pf${use?' use':''}${use&&ch?' chd':''}"><div><button type="button" class="pu" data-puse="${n}" aria-pressed="${use}"><i aria-hidden="true"></i><span><b>${n}</b><small>${sub}</small></span></button>${save}<button type="button" class="pb m" data-pmenu="${n}" aria-expanded="${pfMenu===r.name}" aria-label="More for profile ${n}">⋯</button></div>${menu}</div>`}).join('')}
+async function pf(op,msg){for(let i=0;i<60&&(dirty||sending);i++)await new Promise(r=>setTimeout(r,50));
+ if(dirty||sending||busy){tySay('Still saving the last change. Try again',true);return}
+ busy=true;try{const j=await api({profile:Object.assign({type:sel},op)});if(op.op==='use'||op.op==='revert')hist=[];busy=false;pfKey='';show(j);tySay(msg)}catch(e){busy=false;tySay('Not done: '+e.message,true)}}
+function pfClick(b,d){const q=P&&P.profiles&&P.profiles[sel];if(!q)return true;const ch=q.changed.length;
+ if(d.puse!==undefined){if(d.puse===q.active)return true;if(ch&&!confirm('Profile '+q.active+' has '+ch+' change'+(ch>1?'s':'')+' not saved. Use '+d.puse+' and drop them?'))return true;pf({op:'use',name:d.puse},'Using profile '+d.puse+' for '+NAMES[sel])}
+ else if(d.psave!==undefined){if(d.psave!==q.active&&!confirm('Replace profile '+d.psave+' with the values on the lights now?'))return true;pf({op:'save',name:d.psave},'Saved in profile '+d.psave)}
+ else if(d.pmenu!==undefined){pfMenu=pfMenu===d.pmenu?null:d.pmenu;pfCopy=false;draw()}
+ else if(d.pcopyto!==undefined){pfCopy=true;draw()}
+ else if(d.pcopy!==undefined){pfMenu=null;pfCopy=false;pf({op:'copy',name:d.pcopy,toType:d.to},'Copied '+d.pcopy+' to '+NAMES[d.to])}
+ else if(d.pren!==undefined){const to=prompt('New name for profile '+d.pren+' (up to 24 letters)',d.pren);if(to===null||!to.trim()||to.trim()===d.pren)return true;pfMenu=null;pf({op:'rename',name:d.pren,to:to.trim()},'Renamed to '+to.trim())}
+ else if(d.pdel!==undefined){if(!confirm('Delete profile '+d.pdel+' of '+NAMES[sel]+'? This cannot be undone.'))return true;pfMenu=null;pf({op:'delete',name:d.pdel},'Deleted profile '+d.pdel)}
+ else if(b.id==='pfBack'){if(!confirm('Drop the '+ch+' change'+(ch>1?'s':'')+' and go back to profile '+q.active+' as saved?'))return true;pf({op:'revert'},'Back to profile '+q.active+' as saved')}
+ else if(b.id==='pfNew'){const nm=prompt('Name for the new profile (empty = the next number)','');if(nm===null)return true;pf(Object.assign({op:'new'},nm.trim()?{name:nm.trim()}:{}),'New profile made from the current values')}
+ else return false;return true}
 function drawPv(){const v=pv&&pv.type===sel?pv:null,sd=v&&v.sides;
  for(let i=0;i<4;i++){const s=sd&&sd[i],b=$('pb'+i),l=$('pl'+i);if(s&&s.box&&s.lights){b.className='';l.className='';b.style.background=css(s.box);l.style.background=css(s.lights)}else{b.className='none';l.className='none';b.style.background='';l.style.background=''}}
  const n=$('pvNote');if(!v){n.hidden=true}else if(!sd){n.hidden=false;n.textContent='No picture from the box yet: the preview shows when sync runs'}
  else if(!v.live){const a=v.ageS||0;n.hidden=false;n.textContent='Sync is not running: the last picture, '+(a<90?Math.round(a)+' s':a<5400?Math.round(a/60)+' min':Math.round(a/3600)+' h')+' old'}else n.hidden=true;
  if(v&&v.samples)v.samples.forEach(x=>{const b=$('cb-'+x.name),a=$('ca-'+x.name);if(b){b.style.background=css(x.box);a.style.background=css(x.lights)}})}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P)return;const d=b.dataset;
- if(d.ty){if(T&&T[d.ty]&&d.ty!==sel){sel=d.ty;openCol=null;draw();load()}}
+ if(pfClick(b,d))return;
+ if(d.ty){if(T&&T[d.ty]&&d.ty!==sel){sel=d.ty;openCol=null;pfMenu=null;pfCopy=false;draw();load()}}
  else if(d.sec){secs[d.sec]=!secs[d.sec];draw()}
  else if(d.tsec){const o=$('bodyT').hidden;$('bodyT').hidden=!o;b.setAttribute('aria-expanded',o);b.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}
  else if(d.open){openCol=openCol===d.open?null:d.open;draw()}
@@ -336,7 +404,7 @@ function show(j){P=j;const p=j.params,s=j.syncbox||{},st=j.status||{};
  if(j.preview&&j.preview.type===sel)pv=j.preview;
  if(j.typesError&&!tyBad)tySay(j.typesError,true);
  draw();
- {const t=$('briTile'),on=!!p.briSync;t.className=on?'lit':'';t.setAttribute('aria-pressed',on);t.innerHTML='Follows the boards'+'<span class="nowmark">'+(j.boardPct!=null?'boards at '+Math.round(j.boardPct)+' %':'boards not read yet')+'</span>'}
+ {const t=$('briTile'),on=!!p.briSync,MB=marks(T&&sel?T[sel]:{},j,sel).bri;t.className=on?'lit':'';t.setAttribute('aria-pressed',on);t.innerHTML='Follows the boards'+'<span class="nowmark">'+(j.boardPct!=null?'boards at '+Math.round(j.boardPct)+' %':MB.dead?MB.why:'boards not read yet')+'</span>'}
 $('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
  const TS=j.tvspec,tvOn=!!TS,hs=tvOn?(TS.mode==='hdr'?'HDR':''):'';
  $('now').className=hs?'hdr':'';

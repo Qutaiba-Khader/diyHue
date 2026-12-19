@@ -35,6 +35,7 @@ BOX_TOKEN_FILE = os.environ.get("HUE_STRIPS_BOX_TOKEN_FILE", os.path.join(HERE, 
 BOX_RECORD_FILE = os.environ.get("HUE_STRIPS_BOX_RECORD", os.path.join(HERE, "box-record.jsonl"))
 RECORD_MAX_BYTES = 20 * 1024 * 1024   # recording stops by itself when the file reaches this
 TYPES_FILE = os.environ.get("HUE_STRIPS_TYPES_FILE", os.path.join(HERE, "colour-types.json"))          # each type's values
+PROFILES_FILE = os.environ.get("HUE_STRIPS_PROFILES_FILE", os.path.join(HERE, "colour-profiles.json"))   # each type's saved profiles
 TYPES_TODAY_FILE = os.environ.get("HUE_STRIPS_TYPES_TODAY_FILE", os.path.join(HERE, "colour-types-today.json"))   # "Reset" goes back to these
 FRAME_FILE = os.environ.get("HUE_STRIPS_FRAME_FILE", "/run/diyhue-lastframe.json")   # diyHue: what the box sends, twice a second
 FORWARD_FILE = os.environ.get("HUE_STRIPS_FORWARD_FILE", "/run/diyhue-lastforward.json")   # diyHue: what goes to the real bridge
@@ -192,6 +193,179 @@ class Types:
         return v
 
 
+PROFILE_MAX, PROFILE_NAME_MAX = 12, 24   # profiles for one type; letters in a profile's name
+
+
+def profile_name(v):
+    """A profile's name as kept: text of 1 to PROFILE_NAME_MAX visible characters, spaces tidied -> the name or None."""
+    if not isinstance(v, str):
+        return None
+    v = " ".join(v.split())
+    return v if 0 < len(v) <= PROFILE_NAME_MAX and v.isprintable() else None
+
+
+class Profiles:
+    """Saved sets of one type's values (owner 2026-12-19). The values in use stay where they were (Types, changed
+    live by the page); a profile is a kept copy of them: "use" lays a profile over the values in use, "save" keeps
+    the values in use in a profile. Each type has its own list and always at least one profile; the first time, the
+    values in use become profile "1" of every type. The type's on/off switch is not part of a profile."""
+
+    def __init__(self, types, path=None):
+        self.types, self.path = types, path
+        self.lock = threading.Lock()   # taken before types.lock, never the other way round
+        self.data = {}
+        self.error = ""
+
+    def _live(self):
+        with self.types.lock:
+            return {t: dict(v) for t, v in self.types.values.items()}
+
+    def load(self, now=None):
+        """Reads the file; whatever is missing or unusable is made from the values in use. A first start writes it."""
+        now = time.time() if now is None else now
+        raw, err = Types._read(self.path) if self.path else ({}, "")
+        live, data = self._live(), {}
+        for t in TYPE_NAMES:
+            one = raw.get(t) if isinstance(raw.get(t), dict) else {}
+            rows, seen = [], set()
+            for r in one.get("list") if isinstance(one.get("list"), list) else []:
+                name = profile_name(r.get("name")) if isinstance(r, dict) else None
+                if name is None or name.lower() in seen or len(rows) >= PROFILE_MAX or not isinstance(r.get("values"), dict):
+                    continue
+                seen.add(name.lower())
+                at = r.get("saved")
+                rows.append({"name": name, "values": tv_colour.clean_type(r["values"], live[t]),
+                             "saved": at if isinstance(at, (int, float)) and not isinstance(at, bool) else now})
+            if not rows:
+                rows = [{"name": "1", "values": dict(live[t]), "saved": now}]
+            active = one.get("active")
+            data[t] = {"active": active if any(r["name"] == active for r in rows) else rows[0]["name"], "list": rows}
+        with self.lock:
+            self.data, self.error = data, ""
+            if err:   # a file that cannot be read is put aside, never written over: the owner may want what is in it
+                try:
+                    os.replace(self.path, self.path + ".unusable")
+                    err += ': kept as %s.unusable, profile "1" made from the values in use' % os.path.basename(self.path)
+                except OSError:
+                    self.error = err + ": profiles work until the next restart"
+                    return
+            if not raw:   # no usable file: the values in use are kept as profile "1" from now on
+                self._save()
+            self.error = self.error or err
+
+    def _save(self):
+        """-> what went wrong or "". Caller holds the lock."""
+        if not self.path:
+            return ""
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"types": self.data}, f, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+            self.error = ""
+        except OSError as e:
+            self.error = "profiles not saved on the Pi (%s): they work until the next restart" % str(e)[:80]
+        return self.error
+
+    def _free(self, rows, want=None):
+        """A name not in this list: the lowest free number, or `want`, else `want 2`, `want 3`... A list holds fewer
+        than PROFILE_MAX names when this is asked, so one of the names tried is always free."""
+        taken = {r["name"].lower() for r in rows}
+        if want is None:
+            return next(str(n) for n in range(1, PROFILE_MAX + 2) if str(n) not in taken)
+        tries = [want] + [want[:PROFILE_NAME_MAX - len(str(n)) - 1] + " " + str(n) for n in range(2, PROFILE_MAX + 3)]
+        return next(name for name in tries if name.lower() not in taken)
+
+    def op(self, body, now=None):
+        """One change asked by the page -> the refusal or None. {"type", "op": use | save | revert | new | rename |
+        copy | delete, "name", "to" (rename), "toType" (copy)}; "name" left out = the profile in use."""
+        now = time.time() if now is None else now
+        if not isinstance(body, dict) or body.get("type") not in TYPE_NAMES:
+            return "profile.type: one of " + ", ".join(TYPE_NAMES)
+        t, what = body["type"], body.get("op")
+        if what not in ("use", "save", "revert", "new", "rename", "copy", "delete"):
+            return "profile.op: use, save, revert, new, rename, copy or delete"
+        with self.lock:
+            if t not in self.data:
+                return "profiles are not loaded"
+            one = self.data[t]
+            rows = one["list"]
+            name = body.get("name", None if what == "new" else one["active"])
+            row = next((r for r in rows if r["name"] == name), None)
+            if what != "new" and row is None:
+                return "profile.name: no such profile for this type"
+            if what in ("use", "revert"):
+                if what == "revert":
+                    row = next(r for r in rows if r["name"] == one["active"])
+                err = self.types.put({t: dict(row["values"])})   # in use at once, also when the disk refused it
+                if one["active"] != row["name"]:
+                    one["active"] = row["name"]
+                    err = self._save() or err
+                return err or None
+            elif what == "save":
+                row["values"], row["saved"], one["active"] = self._live()[t], now, row["name"]
+            elif what == "new":
+                if len(rows) >= PROFILE_MAX:
+                    return "profile: at most %d for one type" % PROFILE_MAX
+                new = self._free(rows) if name is None else profile_name(name)
+                if new is None:
+                    return "profile.name: 1 to %d letters" % PROFILE_NAME_MAX
+                if any(r["name"].lower() == new.lower() for r in rows):
+                    return "profile.name: this type already has a profile with that name"
+                rows.append({"name": new, "values": self._live()[t], "saved": now})
+                one["active"] = new
+            elif what == "rename":
+                new = profile_name(body.get("to"))
+                if new is None:
+                    return "profile.to: 1 to %d letters" % PROFILE_NAME_MAX
+                if any(r is not row and r["name"].lower() == new.lower() for r in rows):
+                    return "profile.to: this type already has a profile with that name"
+                if one["active"] == row["name"]:
+                    one["active"] = new
+                row["name"] = new
+            elif what == "copy":
+                to = body.get("toType")
+                if to not in TYPE_NAMES or to not in self.data:
+                    return "profile.toType: one of " + ", ".join(TYPE_NAMES)
+                there = self.data[to]["list"]
+                if len(there) >= PROFILE_MAX:
+                    return "profile: at most %d for one type" % PROFILE_MAX
+                there.append({"name": self._free(there, row["name"]), "values": dict(row["values"]), "saved": now})
+            else:   # delete
+                if len(rows) < 2:
+                    return "profile: the last profile of a type stays"
+                if one["active"] == row["name"]:
+                    return "profile: this one is in use; use another one first"
+                rows.remove(row)
+            return self._save() or None
+
+    def state(self):
+        """For the page: each type's profile in use, whether the values in use differ from it, and the list."""
+        live = self._live()
+        with self.lock:
+            out = {}
+            for t, one in self.data.items():
+                cur = next(r for r in one["list"] if r["name"] == one["active"])
+                diff = sorted(k for k in live[t] if live[t][k] != cur["values"].get(k))
+                out[t] = {"active": one["active"], "changed": diff,
+                          "list": [{"name": r["name"], "saved": r["saved"]} for r in one["list"]]}
+            return out
+
+
+def load_saved(box, box_file, types_file, today_file, profiles_file):
+    """What a start reads, in this order: the switches, each type's values in use, then the profiles (they are
+    checked against the values in use) -> the lines to print about files that could not be used."""
+    box.path = box_file
+    box.load()
+    box.types.path, box.types.today_path = types_file, today_file
+    box.types.load()
+    box.profiles.path = profiles_file
+    box.profiles.load()
+    return [what + ": " + err for what, err in (("colour types", box.types.error), ("colour profiles", box.profiles.error)) if err]
+
+
 def default_params():
     return {"syncTypes": dict(SYNC_TYPES_DEFAULT), "briSync": False, "appAsSent": False}
 
@@ -235,6 +409,7 @@ class Box:
         self.rec_path, self.rec_file, self.rec_bytes, self.rec_note = None, None, 0, ""
         self.rec_lock = threading.Lock()
         self.types = Types()
+        self.profiles = Profiles(self.types)
         if path:
             self.load()
 
@@ -307,6 +482,11 @@ class Box:
             rec = body.pop("record")
             if not isinstance(rec, bool):
                 return "record: true or false"
+        if isinstance(body, dict) and "profile" in body:   # 2026-12-19: one change to a type's saved profiles
+            body = dict(body)
+            err = self.profiles.op(body.pop("profile"))
+            if err:
+                return err
         tvals = None
         if isinstance(body, dict) and "types" in body:   # 2026-12-13: each type's own values; "on" = its syncTypes switch
             body = dict(body)
@@ -380,6 +560,7 @@ class Box:
             today = {t: dict(v, on=True) for t, v in self.types.today.items()}
             terr = self.types.error
         return {"params": params, "types": types, "typesToday": today, "typesError": terr, "syncbox": SYNCBOX.snapshot(),
+                "profiles": self.profiles.state(), "profilesError": self.profiles.error,
                 "status": {"streaming": any(r["streaming"] for r in rows),
                            "costUs": {"avg": round(self.cost_avg_us, 1), "max": round(self.cost_max_us, 1)},
                            "frames": self.frames, "error": self.saved_error,
@@ -1466,12 +1647,8 @@ def start_box_server(box, strips, token, bind=None, port=None):
 
 
 if __name__ == "__main__":
-    BOX.path = BOX_FILE
-    BOX.load()
-    BOX.types.path, BOX.types.today_path = TYPES_FILE, TYPES_TODAY_FILE
-    BOX.types.load()
-    if BOX.types.error:
-        print("colour types: " + BOX.types.error, file=sys.stderr, flush=True)
+    for line in load_saved(BOX, BOX_FILE, TYPES_FILE, TYPES_TODAY_FILE, PROFILES_FILE):
+        print(line, file=sys.stderr, flush=True)
     for st in STRIPS:
         threading.Thread(target=udp_loop, args=(st,), daemon=True).start()
         srv = ThreadingHTTPServer(("127.0.0.1", st.port), make_handler(st))
