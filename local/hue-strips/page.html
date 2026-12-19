@@ -198,6 +198,8 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
  <h2 class="cap" id="outT">Where the colours go</h2>
  <div id="outs" style="display:flex;flex-direction:column;gap:12px"></div>
  <div class="row"><span class="lbl">Cost per frame</span><span class="lbl" id="cost">–</span></div>
+ <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">📺 TV app: colours as it sends them</b><span class="sub">On: the TV app's own stream is not given the colour settings a second time. The Sync Box keeps them.</span></div>
+  <button class="sw" id="appRaw" type="button" aria-pressed="false" aria-label="TV app: colours as it sends them"><i></i></button></div>
  <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">📏 Measure the Philips lights</b><span class="sub">Off costs nothing. On: the bridge keeps the newest colours, read 5 times a second.</span></div>
   <button class="sw" id="meas" type="button" aria-pressed="false" aria-label="Measure the Philips lights"><i></i></button></div>
  <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">🔢 Show the numbers</b><span class="sub">R G B for each point: from the box, to the lights, and the change in brightness.</span></div>
@@ -282,6 +284,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
  else if(b.id==='undo'){const x=hist.pop();if(x&&T){sel=x[0];openCol=null;setTy(x[0],x[1],'Last change undone',true)}}
  else if(b.id==='briTile')put({briSync:!P.params.briSync});
  else if(b.id==='rec')put({record:!P.status.record.on});
+ else if(b.id==='appRaw')put({appAsSent:!P.params.appAsSent});
  else if(b.id==='meas')put({measure:!P.measure});
  else if(b.id==='numsOn'){showNums=!showNums;show(P)}
  else if(b.id==='numsCopy')copyNums();
@@ -335,6 +338,8 @@ $('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
   $('snColSub').textContent=!j.tvtype?'colours go out as sent':(j.tvtype==='unknown'?'type unknown · ':'')+(NAMES[j.tvgate]||'–');
   $('snBri').textContent=p.briSync?(j.philipsBri!=null?Math.round(j.philipsBri*100)+' %':'–'):'Untouched';
   $('snBriSub').textContent=p.briSync?'Philips follow the boards'+(j.boardPct!=null?' ('+Math.round(j.boardPct)+' %)':''):'Philips: as the sender sends';
+  $('appRaw').setAttribute('aria-pressed',!!p.appAsSent);
+  if(p.appAsSent&&j.sender&&j.sender.kind==='tv'){$('snCol').textContent='Off · as the TV app sent';$('snColSub').textContent='its own colours, not processed again'}
   $('meas').setAttribute('aria-pressed',!!j.measure);$('numsOn').setAttribute('aria-pressed',showNums);
   $('nums').hidden=!showNums;$('numsCopy').hidden=!showNums;if(showNums){numsText=numLines(j);$('nums').textContent=numsText}}
  const ka=(j.bridge||{}).keepalive;$('ka').setAttribute('aria-pressed',ka!=null&&ka<15);$('ka').disabled=ka==null;

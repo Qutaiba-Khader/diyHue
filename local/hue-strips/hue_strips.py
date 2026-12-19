@@ -193,7 +193,7 @@ class Types:
 
 
 def default_params():
-    return {"syncTypes": dict(SYNC_TYPES_DEFAULT), "briSync": False}
+    return {"syncTypes": dict(SYNC_TYPES_DEFAULT), "briSync": False, "appAsSent": False}
 
 
 def merge_params(cur, body):
@@ -201,7 +201,8 @@ def merge_params(cur, body):
     key or a bad value refuses the whole body (nothing is applied). A key of OLD_KEYS is dropped, whatever its value."""
     if not isinstance(body, dict):
         return None, "body: a JSON object"
-    new = {"syncTypes": {**SYNC_TYPES_DEFAULT, **(cur.get("syncTypes") or {})}, "briSync": bool(cur.get("briSync", False))}
+    new = {"syncTypes": {**SYNC_TYPES_DEFAULT, **(cur.get("syncTypes") or {})}, "briSync": bool(cur.get("briSync", False)),
+           "appAsSent": bool(cur.get("appAsSent", False))}
     for k, v in body.items():
         if k in OLD_KEYS:
             continue
@@ -209,6 +210,10 @@ def merge_params(cur, body):
             if not isinstance(v, bool):
                 return None, "briSync: true or false"
             new["briSync"] = v
+        elif k == "appAsSent":   # owner 2026-12-19: the TV app's own stream goes out as the app sent it (see app_sends)
+            if not isinstance(v, bool):
+                return None, "appAsSent: true or false"
+            new["appAsSent"] = v
         elif k == "syncTypes":
             if not isinstance(v, dict) or any(t not in SYNC_TYPES or not isinstance(x, bool) for t, x in v.items()):
                 return None, "syncTypes: {type: true/false}, types " + ", ".join(SYNC_TYPES)
@@ -905,6 +910,22 @@ def tv_type_gate(now=None):
 _SPEC_NOW = (None, None, None, None)   # the TV spec object, the type, the types' version -> the spec handed out
 
 
+_APP_SENDS = [-1e9, False]
+
+
+def app_sends(now=None):
+    """True while the stream coming in is the TV app's own (the sender's address in diyHue's last frame, looked at
+    twice a second). 2026-12-19, owner's trial "the same data on every path": with the switch appAsSent on, that
+    stream is not given the TV colour settings a second time (the app has already applied its own), so the Philips
+    lights and our strips get the numbers the app sent; the Sync Box's stream keeps the settings. Off (default):
+    as before, every sender gets them."""
+    t = time.monotonic() if now is None else now
+    if t - _APP_SENDS[0] >= 0.5:
+        d, _age = Measure._read(MEASURE.frame or FRAME_FILE, time.time())
+        _APP_SENDS[0], _APP_SENDS[1] = t, bool(d) and Measure.kind(d.get("ip")) == "tv"
+    return _APP_SENDS[1]
+
+
 def tv_spec_now(now=None):
     """The formula to use now, or None (= colours as the box sent them): only while the deciding type's switch
     (tv_type_gate) is on. It is the TV app's formula (its HDR boost, contrast, colour depth) with the deciding
@@ -914,6 +935,8 @@ def tv_spec_now(now=None):
     global _SPEC_NOW
     s = tv_spec(now)
     if s is None:
+        return None
+    if BOX.params.get("appAsSent") and app_sends(now):
         return None
     gate = tv_type_gate(now)
     if not {**SYNC_TYPES_DEFAULT, **(BOX.params.get("syncTypes") or {})}.get(gate, False):

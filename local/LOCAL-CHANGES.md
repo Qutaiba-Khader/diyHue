@@ -90,3 +90,16 @@ Installed 2026-12-17 23:53 on the owner's word: the two files copied, `systemctl
 | M5 | /opt/hue-strips/page.html | NOW card: tiles Sender, Area, TV colour settings, Brightness. "Where the colours go": the Philips card shows in / out and the rate while measuring; switches "Measure the Philips lights" and "Show the numbers", button "Copy these numbers" | Owner 2026-12-19: compare the Philips lights with our strips |
 
 Installed 2026-12-19 04:55 on the owner's word: five files copied, hue-strips restarted, diyHue stopped and started. Way back: copy the five files from the backup folder on the Pi, `systemctl restart hue-strips diyhue`.
+
+## The TV app's own stream as sent (trial "the same data on every path"), 2026-12-19
+
+Measured 2026-12-19: with the TV app as the sender the colour settings ran twice (the app's own, then the same ones
+here: green 255 -> 239, blue 255 -> 228, SDR white 255 -> 128), so the Philips lights got other numbers than the
+strips the app drives itself.
+
+| # | File | Change | Why |
+|---|---|---|---|
+| A1 | /opt/hue-strips/hue_strips.py | param `appAsSent` (PUT /box, kept in box-params.json, default false); `app_sends()` reads the sender's address from diyHue's last frame twice a second; `tv_spec_now()` hands out no spec while the switch is on and the TV app sends | One place decides for our strips (Box.apply) and for the Philips lights (diyHue reads "tvspec" from GET /box once a second). The Sync Box's stream keeps the settings. Off = as before |
+| A2 | /opt/hue-strips/page.html | switch "TV app: colours as it sends them"; the "TV colour settings" tile says "Off · as the TV app sent" while it acts | The off switch the owner asks of every automatic step |
+
+Tests: tests/test_hue_strips_app_as_sent.py (5); test_hue_strips_old_keys.py follows the new param.

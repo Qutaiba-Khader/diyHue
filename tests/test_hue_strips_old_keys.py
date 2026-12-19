@@ -38,7 +38,7 @@ class OldKeysTests(unittest.TestCase):
         return hs.Box(self.path)
 
     def test_only_the_used_params_are_kept(self):
-        self.assertEqual(sorted(hs.default_params()), ["briSync", "syncTypes"])
+        self.assertEqual(sorted(hs.default_params()), ["appAsSent", "briSync", "syncTypes"])
 
     def test_the_deleted_code_is_gone(self):
         for name in ("adjust_point", "gamma_lut", "hue_weight", "pull_from_tv_once", "SET_KEYS", "MIN_LEVEL"):
@@ -71,7 +71,7 @@ class OldKeysTests(unittest.TestCase):
             json.dump(OLD_FILE, f)
         box = self.box()
         self.assertEqual(box.saved_error, "")
-        self.assertEqual(box.params, {"syncTypes": OLD_FILE["syncTypes"], "briSync": True})
+        self.assertEqual(box.params, {"syncTypes": OLD_FILE["syncTypes"], "briSync": True, "appAsSent": False})
 
     def test_the_old_keys_leave_the_file_at_the_next_real_change(self):
         with open(self.path, "w") as f:
@@ -79,7 +79,7 @@ class OldKeysTests(unittest.TestCase):
         box = self.box()
         self.assertIsNone(box.put({"briSync": False}))
         with open(self.path) as f:
-            self.assertEqual(json.load(f), {"syncTypes": OLD_FILE["syncTypes"], "briSync": False})
+            self.assertEqual(json.load(f), {"syncTypes": OLD_FILE["syncTypes"], "briSync": False, "appAsSent": False})
 
     def test_an_older_tv_app_changes_nothing_and_writes_nothing(self):
         box = self.box()
@@ -91,7 +91,7 @@ class OldKeysTests(unittest.TestCase):
 
     def test_the_status_has_no_live_scale_and_no_dimmer(self):
         st = self.box().status([])
-        self.assertEqual(sorted(st["params"]), ["briSync", "syncTypes"])
+        self.assertEqual(sorted(st["params"]), ["appAsSent", "briSync", "syncTypes"])
         self.assertNotIn("live", st["status"])
         self.assertNotIn("light", st["status"])
         for k in ("streaming", "costUs", "frames", "error", "record", "strips"):
