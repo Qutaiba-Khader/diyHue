@@ -103,3 +103,11 @@ strips the app drives itself.
 | A2 | /opt/hue-strips/page.html | switch "TV app: colours as it sends them"; the "TV colour settings" tile says "Off · as the TV app sent" while it acts | The off switch the owner asks of every automatic step |
 
 Tests: tests/test_hue_strips_app_as_sent.py (5); test_hue_strips_old_keys.py follows the new param.
+
+## hue-strips page: Testing section and "back to default" (2026-12-19)
+
+- P1. The test controls (Measure the Philips lights, Show the numbers with its copy button, Record every
+  box frame) sit in one section at the end of the page, "🧪 Testing", closed until tapped. A move only.
+- P2. Every step row whose value is not its default (the yellow value) shows a small ↺ button: it puts that
+  one value back to the default (`tv_colour.TYPE_KEYS`); on a colour row it also clears the lean. It goes
+  through the same save and Undo as the − / + buttons. Test: `tests/test_hue_strips_page_reset.py`.

@@ -88,6 +88,7 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
 .rw .nm b{font-size:15px;font-weight:600}.rw .nm small{font-size:12px;color:#a5abbc}
 .rw .val{width:56px;flex:none;text-align:center;font-family:'Space Grotesk',Inter,sans-serif;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
 .rw .val.w{width:66px}.rw .val.ch{color:var(--acc)}
+.rs{width:40px;height:48px;flex:none;border-radius:12px;border:1px solid var(--btnline);background:var(--tile);color:var(--acc);font-size:20px;font-weight:700;cursor:pointer;touch-action:manipulation;padding:0}.rs[hidden]{display:none}
 .lean{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.lean[hidden]{display:none!important}
 .lean button,.cps button{height:48px;border-radius:12px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;min-width:0}
 .cps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cps button{background:var(--tile)}
@@ -202,9 +203,9 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
   <button class="sw" id="appRaw" type="button" aria-pressed="false" aria-label="TV app: colours as it sends them"><i></i></button></div>
 </section>
 
-<section aria-labelledby="testT">
- <h2 class="cap" id="testT">🧪 Testing</h2>
- <span class="sub">For tests and measuring only. Everything here is off in normal use.</span>
+<section class="sec" aria-label="Testing">
+ <button type="button" class="sech" id="testH" data-tsec="1" aria-expanded="false" aria-controls="bodyT"><span><b>🧪 Testing</b><small>For tests and measuring only. Off in normal use.</small></span><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></button>
+ <div class="secb" id="bodyT" hidden style="gap:14px">
  <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">📏 Measure the Philips lights</b><span class="sub">Off costs nothing. On: the bridge keeps the newest colours, read 5 times a second.</span></div>
   <button class="sw" id="meas" type="button" aria-pressed="false" aria-label="Measure the Philips lights"><i></i></button></div>
  <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">🔢 Show the numbers</b><span class="sub">R G B for each point: from the box, to the lights, and the change in brightness.</span></div>
@@ -214,6 +215,7 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
  <div class="row">
   <div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">⏺️ Record every box frame</b><span class="sub" id="recinfo">Off</span></div>
   <button class="sw" id="rec" type="button" aria-pressed="false" aria-label="Record every box frame"><i></i></button>
+ </div>
  </div>
 </section>
 <div id="msg" role="status"></div>
@@ -233,7 +235,7 @@ let P=null,busy=false,timer=null,showNums=false,numsText='';
 let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={},tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cpsFor=null;
 const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="${d}"/></svg>`,MINUS=ic('M5 12h14'),PLUS=ic('M5 12h14M12 5v14');
 
-const stepRow=(k,cls)=>{const S=STEP[k];return `<button class="pm s" type="button" data-k="${k}" data-d="-1" aria-label="${S[0]} less">${MINUS}</button><span class="val${cls||''}" id="v-${k}">–</span><button class="pm s" type="button" data-k="${k}" data-d="1" aria-label="${S[0]} more">${PLUS}</button>`};
+const stepRow=(k,cls)=>{const S=STEP[k];return `<button class="rs" type="button" id="r-${k}" data-reset="${k}" hidden aria-label="${S[0]} back to default" title="Back to default">↺</button><button class="pm s" type="button" data-k="${k}" data-d="-1" aria-label="${S[0]} less">${MINUS}</button><span class="val${cls||''}" id="v-${k}">–</span><button class="pm s" type="button" data-k="${k}" data-d="1" aria-label="${S[0]} more">${PLUS}</button>`};
 $('rowsC').innerHTML=COL.map(([k,n,l,r])=>`<div class="rw"><div><span class="two" aria-hidden="true"><i id="cb-${k}"></i><i id="ca-${k}"></i></span><button type="button" class="nm" data-open="${k}" aria-expanded="false" aria-controls="lr-${k}"><b>${n}</b><small id="lt-${k}">no lean</small></button>${stepRow(k)}</div><div class="lean" id="lr-${k}" hidden><button type="button" data-lean="${k}" data-d="-5" aria-label="Lean ${n} toward ${l}">← ${l}</button><button type="button" data-lean="${k}" data-d="5" aria-label="Lean ${n} toward ${r}">${r} →</button></div></div>`).join('');
 $('rowsW').innerHTML=Object.keys(WHOLE).map(k=>`<div class="rw p"><div><span class="nm"><b>${WHOLE[k][0]}</b><small>${WHOLE[k][1]}</small></span>${stepRow(k,' w')}</div></div>`).join('');
 $('rowsL').innerHTML=LIGHTS.map(([k,n])=>`<div class="rw p"><div><span class="nm"><b>${n}</b></span>${stepRow('b_'+k)}</div></div>`).join('');
@@ -255,7 +257,7 @@ function draw(){if(!T||!sel)return;const p=T[sel],live=P&&P.tvgate,known=P&&P.tv
   b.lastElementChild.textContent=now?(known===k?'▶ playing now':'▶ type unknown · this one decides'):on?'on':'off'});
  $('tyName').textContent=NAMES[sel];$('tyOn').setAttribute('aria-pressed',!!p.on);
  $('tyState').textContent=!p.on?'Off: colours go out as the box sent them':live===sel?'Playing now, changes show at once':'Not playing now, changes show when it plays';
- Object.keys(STEP).forEach(k=>{const S=STEP[k],e=$('v-'+k);e.textContent=S[6](p[k]);e.classList.toggle('ch',p[k]!==S[5])});
+ Object.keys(STEP).forEach(k=>{const S=STEP[k],e=$('v-'+k);e.textContent=S[6](p[k]);e.classList.toggle('ch',p[k]!==S[5]);$('r-'+k).hidden=p[k]===S[5]&&!p['l_'+k]});
  COL.forEach(([k,n,l,r])=>{const v=p['l_'+k];$('lt-'+k).textContent=v?'→ '+(v<0?l:r)+' '+Math.abs(v):'no lean';$('lr-'+k).hidden=openCol!==k;document.querySelector('[data-open="'+k+'"]').setAttribute('aria-expanded',openCol===k)});
  $('kw').setAttribute('aria-pressed',!!p.keepWhite);
  const chC=COL.filter(c=>p[c[0]]!==100||p['l_'+c[0]]).map(c=>{const l=p['l_'+c[0]];return c[1]+(p[c[0]]!==100?' '+p[c[0]]+' %':'')+(l?' → '+(l<0?c[2]:c[3]):'')});
@@ -276,8 +278,10 @@ function drawPv(){const v=pv&&pv.type===sel?pv:null,sd=v&&v.sides;
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P)return;const d=b.dataset;
  if(d.ty){if(T&&T[d.ty]&&d.ty!==sel){sel=d.ty;openCol=null;draw();load()}}
  else if(d.sec){secs[d.sec]=!secs[d.sec];draw()}
+ else if(d.tsec){const o=$('bodyT').hidden;$('bodyT').hidden=!o;b.setAttribute('aria-expanded',o);b.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}
  else if(d.open){openCol=openCol===d.open?null:d.open;draw()}
  else if(d.k){if(!T)return;const S=STEP[d.k],v=clamp(T[sel][d.k]+(+d.d)*S[2],S[3],S[4]);if(v!==T[sel][d.k])setTy(sel,{[d.k]:v})}
+ else if(d.reset){if(!T)return;const k=d.reset,S=STEP[k],q={[k]:S[5]};if(('l_'+k) in T[sel])q['l_'+k]=0;setTy(sel,q,S[0]+' is back to default for '+NAMES[sel])}
  else if(d.lean){if(!T)return;const k='l_'+d.lean,v=clamp(T[sel][k]+(+d.d),-30,30);if(v!==T[sel][k])setTy(sel,{[k]:v})}
  else if(d.copy){if(T&&T[d.copy])setTy(sel,Object.assign({},T[d.copy]),'Copied '+NAMES[d.copy]+' into '+NAMES[sel])}
  else if(b.id==='tyOn'){if(T)setTy(sel,{on:!T[sel].on})}
