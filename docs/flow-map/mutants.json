@@ -274,8 +274,8 @@
  {
   "id": "G-AREA-heal",
   "file": "local/hue-strips/hue_strips.py",
-  "find": "and any(live[t] != cur[t][\"work\"] for t in live):",
-  "replace": "and True:"
+  "find": "if was is not None and all(live[t] == was[t][\"work\"] for t in live) and",
+  "replace": "if was is not None and"
  },
  {
   "id": "P-AREA-15",
