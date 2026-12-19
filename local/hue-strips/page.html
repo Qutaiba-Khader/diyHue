@@ -29,6 +29,10 @@ section.hdr{background:#1d1730;border-color:#3b2a52}
 .cap{margin:0;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 h2{margin:0;font-size:20px;font-weight:700}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.mini small{font-size:11px;color:var(--mut);overflow-wrap:anywhere}.mini b{overflow-wrap:anywhere}
+.nums{margin:0;background:#0f1219;border-radius:12px;padding:10px;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);white-space:pre;overflow-x:auto}
+.wide{height:52px;border-radius:14px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:15px;font-weight:600;cursor:pointer}
 .tile{background:var(--tile);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-width:0}
 .tile b{font-size:17px;font-weight:600;overflow-wrap:anywhere}
 .tile span{font-size:12px;color:var(--mut)}
@@ -106,6 +110,12 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
   <div class="mini"><span>Signal</span><b id="sbSig">–</b></div>
   <div class="mini deadmini"><span>Picture level</span><b>✖ Not used</b></div>
   <div class="mini"><span>Input</span><b id="sbIn">–</b></div>
+ </div>
+ <div class="grid2">
+  <div class="mini"><span>📡 Sender</span><b id="snWho">–</b><small id="snSub">–</small></div>
+  <div class="mini"><span>🗺️ Area</span><b id="snArea">–</b><small id="snAreaSub">–</small></div>
+  <div class="mini"><span>🎨 TV colour settings</span><b id="snCol">–</b><small id="snColSub">–</small></div>
+  <div class="mini"><span>☀️ Brightness</span><b id="snBri">–</b><small id="snBriSub">–</small></div>
  </div>
  <div style="display:flex;flex-direction:column;gap:6px">
   <span class="lbl">From the box</span><div class="sws" id="before" aria-hidden="true"></div>
@@ -188,6 +198,12 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
  <h2 class="cap" id="outT">Where the colours go</h2>
  <div id="outs" style="display:flex;flex-direction:column;gap:12px"></div>
  <div class="row"><span class="lbl">Cost per frame</span><span class="lbl" id="cost">–</span></div>
+ <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">📏 Measure the Philips lights</b><span class="sub">Off costs nothing. On: the bridge keeps the newest colours, read 5 times a second.</span></div>
+  <button class="sw" id="meas" type="button" aria-pressed="false" aria-label="Measure the Philips lights"><i></i></button></div>
+ <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">🔢 Show the numbers</b><span class="sub">R G B for each point: from the box, to the lights, and the change in brightness.</span></div>
+  <button class="sw" id="numsOn" type="button" aria-pressed="false" aria-label="Show the numbers"><i></i></button></div>
+ <pre class="nums" id="nums" hidden></pre>
+ <button type="button" class="wide" id="numsCopy" hidden>📋 Copy these numbers</button>
 </section>
 
 <section>
@@ -209,7 +225,7 @@ const pc=v=>v+' %';
 const WHOLE={rich:['Colour strength','All colours together',10,50,300,100,pc],warm:['Warmth','Lower = warmer',100,3000,8000,6500,v=>v+' K'],bri:['Brightness','This type only',5,0,200,100,pc],white:['White brightness','Strong white only',5,10,100,100,pc],apl:['Follow the TV picture','Lifts dim light toward the TV\'s level',5,0,200,0,v=>v?v+' %':'Off'],dark:['Faint light off','Turns near-black into black',2,0,40,0,v=>v?String(v):'Off']};
 const STEP={};Object.keys(WHOLE).forEach(k=>STEP[k]=WHOLE[k]);COL.forEach(c=>STEP[c[0]]=[c[1],'',10,0,300,100,pc]);LIGHTS.forEach(l=>STEP['b_'+l[0]]=[l[1],'',10,0,200,100,pc]);
 const $=id=>document.getElementById(id);
-let P=null,busy=false,timer=null;
+let P=null,busy=false,timer=null,showNums=false,numsText='';
 let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={},tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cpsFor=null;
 const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="${d}"/></svg>`,MINUS=ic('M5 12h14'),PLUS=ic('M5 12h14M12 5v14');
 
@@ -266,7 +282,25 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
  else if(b.id==='undo'){const x=hist.pop();if(x&&T){sel=x[0];openCol=null;setTy(x[0],x[1],'Last change undone',true)}}
  else if(b.id==='briTile')put({briSync:!P.params.briSync});
  else if(b.id==='rec')put({record:!P.status.record.on});
+ else if(b.id==='meas')put({measure:!P.measure});
+ else if(b.id==='numsOn'){showNums=!showNums;show(P)}
+ else if(b.id==='numsCopy')copyNums();
  else if(b.id==='ka'){const k=(P.bridge||{}).keepalive;if(k!=null)put({pcKeepalive:k>=15})}});
+// ---- the numbers: one line per point (in R G B, out R G B, the change of R+G+B in per cent)
+const n3=c=>c?c.map(x=>String(Math.round(x)).padStart(3)).join(' '):'  –   –   –';
+function chg(a,b){if(!a||!b)return '';const x=a[0]+a[1]+a[2],y=b[0]+b[1]+b[2];if(x<1)return y<1?'   0 %':'';const d=Math.round((y/x-1)*100);return (d>0?'+':d<0?'−':' ')+String(Math.abs(d)).padStart(3)+' %'}
+function numLines(j){const st=j.status||{},sn=j.sender||{},ph=j.philips,L=[];
+ L.push(new Date().toLocaleTimeString()+'  sender '+(sn.streaming?(WHO[sn.kind]||sn.owner||'other')+' '+(sn.ip||'')+' '+sn.fps+'/s':'nobody')+'  area '+(sn.area||'–')+'  type '+(j.tvgate||'–')+'  TV colours '+(j.tvspec?'on':'off')+'  brightness '+(j.philipsBri!=null?Math.round(j.philipsBri*100)+' %':'untouched'));
+ (st.strips||[]).forEach(x=>{L.push(x.name+'  '+(x.streaming?'in '+Math.round(x.fpsIn)+'/s out '+Math.round(x.fpsOut)+'/s':'idle (last colours)'));L.push(' pt   in  R   G   B   out R   G   B  change');
+  (x.in||[]).forEach((c,i)=>L.push(' '+String(i).padStart(2)+'      '+n3(c)+'      '+n3((x.out||[])[i])+'  '+chg(c,(x.out||[])[i])))});
+ if(ph){L.push('Philips lights'+(ph.live?'  area '+(ph.area||'–')+'  to '+(ph.ip||'–')+'  out '+ph.fpsOut+'/s':'  nothing goes to the real bridge now'));
+  if(ph.live){L.push(' ch   in  R   G   B   out R   G   B  change');ph.channels.forEach(c=>L.push(' '+String(c.ch).padStart(2)+'      '+n3(c.in)+'      '+n3(c.out)+'  '+chg(c.in,c.out)))}}
+ else L.push('Philips lights  measuring is off');
+ return L.join('\n')}
+function copyNums(){const t=numsText;const done=()=>say('Copied');
+ if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(done,()=>say('Not copied',true));return}
+ const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();ok?done():say('Not copied: select the numbers by hand',true)}
+const WHO={syncbox:'Sync Box',tv:'TV app'};
 function sws(cs){return (cs||[]).map(c=>`<span style="background:rgb(${c[0]},${c[1]},${c[2]})"></span>`).join('')}
 function show(j){P=j;const p=j.params,s=j.syncbox||{},st=j.status||{};
  if(j.types&&!dirty&&!sending){T=j.types;TODAY=j.typesToday||null}
@@ -287,7 +321,22 @@ $('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
  const on=!!s.syncActive;$('syncPill').className='pill'+(on?' on':'');$('syncTxt').textContent=s.ok===false?'Box not answering':(on?'Sync on':'Sync off');
  const first=(st.strips||[]).find(x=>x.streaming)||(st.strips||[])[0];$('before').innerHTML=sws(first&&first.in);$('after').innerHTML=sws(first&&first.out);
  $('outs').innerHTML=(st.strips||[]).map(x=>`<div class="out"><div class="row"><b>${x.name}</b><span class="rate">${x.streaming?Math.round(x.fpsOut)+'/s':'idle'}</span></div><span class="lbl">from the box</span><div class="sws" aria-hidden="true">${sws(x.in)}</div><span class="lbl">to the strip</span><div class="sws" aria-hidden="true">${sws(x.out)}</div></div>`).join('')+
-  `<div class="out"><div class="row"><b>Philips lights (Hue Bridge Pro)</b><span class="rate">via diyHue</span></div><span class="lbl">5 lights · 10 channels · same colours as above</span></div>`;
+  (()=>{const ph=j.philips,sn=j.sender||{},head=r=>`<div class="out"><div class="row"><b>Philips lights (Hue Bridge Pro)</b><span class="rate">${r}</span></div>`;
+   if(!ph)return head(sn.forward?'live':'idle')+`<span class="lbl">Measuring is off</span></div>`;
+   if(!ph.live)return head('idle')+`<span class="lbl">Nothing goes to the real bridge now</span></div>`;
+   const has=ph.channels.some(c=>c.in);
+   return head(ph.fpsOut+'/s')+`<span class="lbl">from the box${has?'':' · waiting for the bridge'}</span><div class="sws" aria-hidden="true">${sws(ph.channels.map(c=>c.in||[28,32,48]))}</div><span class="lbl">to the lights · ${ph.channels.length} points · ${ph.processed?'TV colour settings applied':'as sent'}</span><div class="sws" aria-hidden="true">${sws(ph.channels.map(c=>c.out))}</div></div>`})();
+ {const sn=j.sender||{},on=!!sn.streaming;
+  $('snWho').textContent=on?(WHO[sn.kind]||sn.owner||'Other'):'Nobody';
+  $('snSub').textContent=on?(sn.ip||'address not known')+' · '+(sn.fps?sn.fps+' frames a second':'counting…'):'no stream now';
+  $('snArea').textContent=on?(sn.area||'–'):'–';
+  $('snAreaSub').textContent=on?sn.points+' points · '+((st.strips||[]).some(x=>x.streaming)?'to our boards':sn.forward?'to the Hue Bridge Pro':'no light takes it'):'no stream now';
+  $('snCol').textContent=!j.tvtype?'TV app silent':TS?'Applied here':'Off · as sent';
+  $('snColSub').textContent=!j.tvtype?'colours go out as sent':(j.tvtype==='unknown'?'type unknown · ':'')+(NAMES[j.tvgate]||'–');
+  $('snBri').textContent=p.briSync?(j.philipsBri!=null?Math.round(j.philipsBri*100)+' %':'–'):'Untouched';
+  $('snBriSub').textContent=p.briSync?'Philips follow the boards'+(j.boardPct!=null?' ('+Math.round(j.boardPct)+' %)':''):'Philips: as the sender sends';
+  $('meas').setAttribute('aria-pressed',!!j.measure);$('numsOn').setAttribute('aria-pressed',showNums);
+  $('nums').hidden=!showNums;$('numsCopy').hidden=!showNums;if(showNums){numsText=numLines(j);$('nums').textContent=numsText}}
  const ka=(j.bridge||{}).keepalive;$('ka').setAttribute('aria-pressed',ka!=null&&ka<15);$('ka').disabled=ka==null;
  $('kaNote').textContent=ka==null?'diyHue not answering':ka<15?'On: a signal every '+ka+' s':'Off: every 15 s, like stock diyHue';
  $('cost').textContent=st.costUs?st.costUs.avg+' µs':'–';

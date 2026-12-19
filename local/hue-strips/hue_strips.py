@@ -37,6 +37,8 @@ RECORD_MAX_BYTES = 20 * 1024 * 1024   # recording stops by itself when the file 
 TYPES_FILE = os.environ.get("HUE_STRIPS_TYPES_FILE", os.path.join(HERE, "colour-types.json"))          # each type's values
 TYPES_TODAY_FILE = os.environ.get("HUE_STRIPS_TYPES_TODAY_FILE", os.path.join(HERE, "colour-types-today.json"))   # "Reset" goes back to these
 FRAME_FILE = os.environ.get("HUE_STRIPS_FRAME_FILE", "/run/diyhue-lastframe.json")   # diyHue: what the box sends, twice a second
+FORWARD_FILE = os.environ.get("HUE_STRIPS_FORWARD_FILE", "/run/diyhue-lastforward.json")   # diyHue: what goes to the real bridge
+MEASURE_FLAG = os.environ.get("HUE_STRIPS_MEASURE_FLAG", "/run/hue-strips-measure")   # there = diyHue keeps the Philips colours in and out
 
 TV_IP = os.environ.get("HUE_STRIPS_TV_IP", "192.168.1.130")
 # keys of the hand-set formulas and the strip dimmer (deleted 2026-12-17): a PUT or a saved file that still names one
@@ -945,6 +947,121 @@ def read_box_frame(path=None, now=None):
         return None, None
 
 
+class Measure:
+    """The page's top tiles "Sender" and "Area", and its card "Philips lights" (2026-12-19).
+
+    Who streams and into which area: from diyHue's last box frame (FRAME_FILE, five a second while a stream runs).
+    The Philips lights' colours before and after the TV colour settings, and how many frames a second go to the
+    real bridge: from diyHue's last forwarded frame (FORWARD_FILE), only while the switch "Measure the Philips
+    lights" is on. The switch is this program's flag file (MEASURE_FLAG): diyHue looks for it five times a second
+    and keeps the extra numbers only while it is there. Off (and at every start): no file, nothing extra on a frame.
+    Nothing here is on a frame path: both files are read when somebody asks GET /box."""
+    FRESH_S = 2.0
+
+    def __init__(self, flag=None, frame=None, forward=None):
+        self.flag, self.frame, self.forward = flag, frame, forward
+        self.on = False
+        self.lock = threading.Lock()
+        self._in, self._out = [None, 0.0, 0.0], [None, 0.0, 0.0]   # the count, its time, frames a second
+
+    def set(self, on):
+        """The switch; returns the refusal or None."""
+        path = self.flag or MEASURE_FLAG
+        try:
+            if on:
+                with open(path, "w"):
+                    pass
+            elif os.path.exists(path):
+                os.remove(path)
+        except OSError as e:
+            return "measure: " + str(e)
+        self.on = bool(on)
+        return None
+
+    @staticmethod
+    def _rate(slot, count, t):
+        """Frames a second from two readings of a counter at least 0.9 s apart; a counter that starts again (diyHue's
+        own restarts every minute) keeps the last rate until the next pair."""
+        if not isinstance(count, (int, float)) or isinstance(count, bool):
+            return 0.0
+        if slot[0] is None or t - slot[1] > 5.0 or t < slot[1]:   # the first reading, or the last one is too old
+            slot[0], slot[1], slot[2] = count, t, 0.0
+        elif count < slot[0]:
+            slot[0], slot[1] = count, t
+        elif t - slot[1] >= 0.9:
+            slot[2] = round((count - slot[0]) / (t - slot[1]), 1)
+            slot[0], slot[1] = count, t
+        return slot[2]
+
+    @staticmethod
+    def _read(path, now):
+        try:
+            age = now - os.stat(path).st_mtime
+            if age > Measure.FRESH_S:
+                return None, age
+            with open(path) as f:
+                d = json.load(f)
+            return (d if isinstance(d, dict) else None), max(0.0, age)
+        except (OSError, ValueError):
+            return None, None
+
+    @staticmethod
+    def kind(ip, owner=""):
+        """Who it is by its address: the Sync Box, the TV app, or somebody else."""
+        if ip and ip == urllib.parse.urlsplit(SYNCBOX_URL).hostname:
+            return "syncbox"
+        if ip and ip == TV_IP:
+            return "tv"
+        return "other"
+
+    def sender(self, now=None):
+        now = time.time() if now is None else now
+        d, _age = self._read(self.frame or FRAME_FILE, now)
+        try:
+            fwd = now - os.stat(self.forward or FORWARD_FILE).st_mtime <= self.FRESH_S
+        except OSError:
+            fwd = False
+        if d is None:
+            with self.lock:
+                self._in[0] = None
+            return {"streaming": False, "forward": fwd}
+        with self.lock:
+            fps = self._rate(self._in, d.get("frames"), d.get("t") or now)
+        ch = d.get("channels") if isinstance(d.get("channels"), list) else []
+        ip, owner = d.get("ip"), str(d.get("owner") or "")
+        return {"streaming": True, "forward": fwd, "area": d.get("area"), "owner": owner, "ip": ip,
+                "kind": self.kind(ip, owner), "fps": fps, "points": len(ch),
+                "lights": len({c.get("light") for c in ch if isinstance(c, dict)})}
+
+    def philips(self, now=None):
+        """None while the switch is off. On: {"live", "area", "ip", "fpsOut", "processed", "channels": [{"ch",
+        "in", "out"}]} (colours 0..255 with one decimal; "in" is None until diyHue has seen the switch)."""
+        if not self.on:
+            return None
+        now = time.time() if now is None else now
+        d, _age = self._read(self.forward or FORWARD_FILE, now)
+        if d is None:
+            with self.lock:
+                self._out[0] = None
+            return {"live": False, "channels": []}
+        m = d.get("measure") if isinstance(d.get("measure"), dict) else {}
+        with self.lock:
+            fps = self._rate(self._out, m.get("sent"), d.get("t") or now)
+        rows = []
+        for c in d.get("channels") or []:
+            try:
+                out = [round(min(255.0, max(0.0, float(x) / 257.0)), 1) for x in c[1:4]]
+                inn = [round(min(255.0, max(0.0, float(x) / 257.0)), 1) for x in c[4:7]] if len(c) >= 7 else None
+                rows.append({"ch": int(c[0]), "in": inn, "out": out})
+            except (TypeError, ValueError, IndexError):
+                continue
+        return {"live": True, "area": m.get("area"), "ip": m.get("ip"), "fpsOut": fps,
+                "processed": bool(d.get("processed")), "channels": rows}
+
+
+MEASURE = Measure()
+
+
 def prep_live(prep, ty, t, now=None):
     """The preview of the type playing now shows the live lift, as the lights do."""
     f, now = LIFT_FOLLOW, time.monotonic() if now is None else now
@@ -1266,6 +1383,9 @@ def make_box_handler(box, strips, token):
             st["philipsBri"] = philips_bri_factor()
             st["apl"] = LIFT_FOLLOW.status()
             st["boardPct"] = BOARD_BRI["pct"]
+            st["sender"] = MEASURE.sender()     # 2026-12-19: who streams, into which area
+            st["measure"] = MEASURE.on          # the switch "Measure the Philips lights" (off at every start)
+            st["philips"] = MEASURE.philips()   # None while the switch is off
             return st
 
         def do_PUT(self):
@@ -1292,6 +1412,15 @@ def make_box_handler(box, strips, token):
                     set_diyhue_keepalive(on)
                 except Exception as e:
                     self.reply(502, {"error": "diyHue did not take it: " + str(e)})
+                    return
+            if isinstance(body, dict) and "measure" in body:   # 2026-12-19: kept in memory only, like "record"
+                on = body.pop("measure")
+                if not isinstance(on, bool):
+                    self.reply(400, {"error": "measure: true or false"})
+                    return
+                err = MEASURE.set(on)
+                if err:
+                    self.reply(500, {"error": err})
                     return
             err = box.put(body) if body else None
             if err:
@@ -1324,6 +1453,7 @@ if __name__ == "__main__":
         threading.Thread(target=udp_loop, args=(st,), daemon=True).start()
         srv = ThreadingHTTPServer(("127.0.0.1", st.port), make_handler(st))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+    MEASURE.set(False)   # a flag file left by the last run: measuring is off at every start
     threading.Thread(target=SYNCBOX.loop, daemon=True).start()
     threading.Thread(target=leds16_loop, daemon=True).start()
     threading.Thread(target=tv_spec_loop, daemon=True).start()

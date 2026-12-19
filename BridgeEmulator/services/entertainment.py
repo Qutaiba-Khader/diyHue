@@ -269,11 +269,16 @@ YeelightConnections = {}
 # local patch 2026-12-12: the latest frame from the client as it arrived (16-bit per colour), twice a second,
 # to /run/diyhue-lastframe.json - to see exactly what the Sync Box sends (brightness, colours). Read-only diagnostics.
 _raw_last = [0.0]
+# local patch 2026-12-19 (the hue-strips page's "Measure the Philips lights"): hue-strips makes this file while the
+# switch is on. Looked at five times a second here, never on a frame; the frame path reads only _measure[0].
+MEASURE_FLAG = "/run/hue-strips-measure"
+_measure = [False]
 
-def _raw_tap(now, colorspace, entries, v2_channels):
+def _raw_tap(now, colorspace, entries, v2_channels, who=None):
     if now - _raw_last[0] < 0.2:   # 2026-12-13: five a second (was two), hue-strips follows the TV's level from it
         return
     _raw_last[0] = now
+    _measure[0] = os.path.exists(MEASURE_FLAG)
     try:
         out = []
         for cid, c1, c2, c3 in entries:
@@ -282,7 +287,12 @@ def _raw_tap(now, colorspace, entries, v2_channels):
             out.append({"ch": cid, "light": name, "seg": ref["lightNr"] if ref else None, "raw16": [c1, c2, c3]})
         tmp = "/run/diyhue-lastframe.json.tmp"
         with open(tmp, "w") as f:
-            json.dump({"time": time.strftime("%H:%M:%S"), "colorspace": "rgb" if colorspace == entertainment_stream.COLORSPACE_RGB else "xyb", "channels": out}, f)
+            d = {"time": time.strftime("%H:%M:%S"), "colorspace": "rgb" if colorspace == entertainment_stream.COLORSPACE_RGB else "xyb", "channels": out}
+            if who:   # 2026-12-19: who streams, into which area, and the frames counted so far (group, user, stats)
+                group, user, stats = who
+                d.update({"t": time.time(), "area": group.name, "owner": getattr(user, "name", None) or getattr(user, "username", ""),
+                          "ip": getattr(group, "_stream_from", None), "frames": stats.frames})
+            json.dump(d, f)
         os.replace(tmp, "/run/diyhue-lastframe.json")
     except Exception:
         pass
@@ -658,6 +668,7 @@ def _entertainmentService(group, user, session):
     _ent_cfg = bridgeConfig["config"].get("entertainment") or {}
     mqtt_min_interval = _ent_cfg.get("mqttMinInterval", mqttMinInterval)
     non_UDP_update_counter = 0
+    tap_who = (group, user, stats)   # local patch 2026-12-19: for _raw_tap (the sender and the area on the hue-strips page)
     try:
         while bridgeConfig["groups"][group.id_v1].stream["active"]:
             ready, _, _ = select.select([p.stdout], [], [], 1.0)
@@ -688,7 +699,7 @@ def _entertainmentService(group, user, session):
                 api = frame[9]
                 if api == 2:
                     colorspace, _seq, _area, entries = entertainment_stream.parse_v2(frame)
-                    _raw_tap(t_read, colorspace, entries, v2_channels)
+                    _raw_tap(t_read, colorspace, entries, v2_channels, tap_who)
                 else:
                     colorspace, entries = entertainment_stream.parse_v1(frame)
                 if not first_frame:
@@ -1197,16 +1208,21 @@ class _BoxColours:
 _boxColours = _BoxColours()
 
 _fwd_tap_t = 0.0
-def _fwd_tap(chans, processed):
-    """local patch 2026-12-12: what goes to the real bridge (16-bit per channel), twice a second, for checking only."""
+def _fwd_tap(chans, processed, measure=None):
+    """local patch 2026-12-12: what goes to the real bridge (16-bit per channel), twice a second, for checking only.
+    2026-12-19: while the hue-strips page measures (`measure` = {"area", "ip", "sent"}), five a second, and each
+    channel carries the colour before the TV colour settings too: [cid, r, g, b, r_in, g_in, b_in]."""
     global _fwd_tap_t
     now = time.monotonic()
-    if now - _fwd_tap_t < 0.5:
+    if now - _fwd_tap_t < (0.2 if measure else 0.5):
         return
     _fwd_tap_t = now
     try:
         with open("/run/diyhue-lastforward.json.tmp", "w") as f:
-            json.dump({"t": time.time(), "processed": bool(processed), "channels": chans}, f)
+            d = {"t": time.time(), "processed": bool(processed), "channels": chans}
+            if measure:
+                d["measure"] = measure
+            json.dump(d, f)
         os.replace("/run/diyhue-lastforward.json.tmp", "/run/diyhue-lastforward.json")
     except Exception:
         pass
@@ -1403,6 +1419,7 @@ class HueConnection(object):
             self._seq = (self._seq + 1) & 0xFF
             arr = bytearray("HueStream", 'ascii') + bytes([2, 0, self._seq, 0, 0, 0, 0]) + self._v2area.encode('ascii')
             _tap = []
+            _m = _measure[0]   # the hue-strips page measures: keep the colour before the settings too, count what goes out
             for cid, pos, sources in self._v2ch:
                 own = [self._chanColours[source] for source in sources if self._chanColours.get(source)]
                 if own:  # what the client sent for this very channel
@@ -1411,11 +1428,16 @@ class HueConnection(object):
                     rgb = self._blend(lights, pos)
                 if rgb is None:
                     rgb = next((lights[light] for light, _n in sources if lights.get(light)), [0, 0, 0])
+                _in = rgb
                 rgb = _boxColours.apply_f(rgb[0], rgb[1], rgb[2], cid)   # the playing type's colours when its switch is on (cid: this light's own brightness)
                 r, g, b = (max(0, min(65535, int(round(v * 257)))) for v in rgb[:3])
                 arr += bytes([cid, r >> 8, r & 255, g >> 8, g & 255, b >> 8, b & 255])
-                _tap.append([cid, r, g, b])
-            _fwd_tap(_tap, _boxColours.on)
+                _tap.append([cid, r, g, b] + [max(0, min(65535, int(round(v * 257)))) for v in _in[:3]] if _m else [cid, r, g, b])
+            if _m:
+                self._sent = getattr(self, "_sent", 0) + 1
+                _fwd_tap(_tap, _boxColours.on, {"area": getattr(self, "_areaName", ""), "ip": self._ip, "sent": self._sent})
+            else:
+                _fwd_tap(_tap, _boxColours.on)
             try:
                 self._connection.stdin.write(arr)
                 self._connection.stdin.flush()

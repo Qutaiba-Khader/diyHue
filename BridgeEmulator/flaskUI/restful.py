@@ -427,6 +427,7 @@ class Element(Resource):
                         if not bridgeConfig["groups"][resourceid].stream["active"]:
                             logging.info("start hue entertainment")
                             bridgeConfig["groups"][resourceid].update_attr({"stream": {"active": True}})
+                            bridgeConfig["groups"][resourceid]._stream_from = request.remote_addr   # local patch 2026-12-19: the sender, for the hue-strips page
                             Thread(target=entertainmentService, args=[
                                    bridgeConfig["groups"][resourceid], bridgeConfig["apiUsers"][username]]).start()
                     else:

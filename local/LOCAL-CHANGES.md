@@ -79,3 +79,14 @@ Installed 2026-12-17 23:53 on the owner's word: the two files copied, `systemctl
 | # | File | Change | Why |
 |---|---|---|---|
 | P1 | /opt/hue-strips/hue_strips.py | `ddp_header()` / `FRAME_PRIO = 10`: every DDP frame to a board (`Strip.push`, `push_gradient`) carries priority 10 in the header's 4-byte timecode (`'P'`, 10, `~10`, `'R'`; header 14 bytes, flag 0x51) | Owner's design 2026-12-18: the boards show one sender at a time and decide by this number (0 the best, 20 the last). The TV app sends 5 with its picture and 20 with the black it sends while the picture is withheld, so the Sync Box colours get the strips then. Boards on firmware before 2026-12-18 skip the timecode: the same colours as before |
+
+## Sender, area and the Philips lights' colours on the page, 2026-12-19, on the Pi since 04:55 (backup on the Pi `/root/backups/measure-20261219_045524/`, full copy `Shared1Tb/projects/ambilight-tv/backups/pi-before-philips-measure-20261219-045048/`; test `tests/test_hue_strips_measure.py`)
+| # | File | Change | Why |
+|---|---|---|---|
+| M1 | flaskUI/v2restapi.py, flaskUI/restful.py | the address that starts a stream is kept on the area object (`_stream_from`, not saved) | The page says who sends: Sync Box, TV app or somebody else |
+| M2 | services/entertainment.py | `_raw_tap` (the box frame kept five times a second in /run/diyhue-lastframe.json) also writes `t`, `area`, `owner`, `ip`, `frames` | "Sender" and "Area" tiles, frames a second, with no new work on a frame |
+| M3 | services/entertainment.py | `_measure[0]`: true while hue-strips' flag file `/run/hue-strips-measure` is there (looked at five times a second in `_raw_tap`). While true, the forward keeps each channel's colour before the TV colour settings and counts sent frames; `_fwd_tap` then writes five a second with `measure` = {area, ip, sent}. Off: as before (twice a second, no extra work) | Philips lights in / out like the strips, behind a switch |
+| M4 | /opt/hue-strips/hue_strips.py | class `Measure`; GET /box has `sender`, `measure`, `philips`; PUT /box `{"measure": true/false}` (memory only, off at every start, the kept settings file is not written) | The page's data |
+| M5 | /opt/hue-strips/page.html | NOW card: tiles Sender, Area, TV colour settings, Brightness. "Where the colours go": the Philips card shows in / out and the rate while measuring; switches "Measure the Philips lights" and "Show the numbers", button "Copy these numbers" | Owner 2026-12-19: compare the Philips lights with our strips |
+
+Installed 2026-12-19 04:55 on the owner's word: five files copied, hue-strips restarted, diyHue stopped and started. Way back: copy the five files from the backup folder on the Pi, `systemctl restart hue-strips diyhue`.

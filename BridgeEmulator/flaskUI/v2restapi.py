@@ -834,6 +834,7 @@ class ClipV2ResourceId(Resource):
                         # after this answer.
                         ready = Event()
                         object.stream["_ready"] = ready
+                        object._stream_from = request.remote_addr   # local patch 2026-12-19: the sender, for the hue-strips page
                         Thread(target=entertainmentService, args=[
                                object, authorisation["user"]]).start()
                         ready.wait(ENTERTAINMENT_READY_TIMEOUT)
