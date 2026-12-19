@@ -200,17 +200,19 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
  <div class="row"><span class="lbl">Cost per frame</span><span class="lbl" id="cost">–</span></div>
  <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">📺 TV app: colours as it sends them</b><span class="sub">On: the TV app's own stream is not given the colour settings a second time. The Sync Box keeps them.</span></div>
   <button class="sw" id="appRaw" type="button" aria-pressed="false" aria-label="TV app: colours as it sends them"><i></i></button></div>
+</section>
+
+<section aria-labelledby="testT">
+ <h2 class="cap" id="testT">🧪 Testing</h2>
+ <span class="sub">For tests and measuring only. Everything here is off in normal use.</span>
  <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">📏 Measure the Philips lights</b><span class="sub">Off costs nothing. On: the bridge keeps the newest colours, read 5 times a second.</span></div>
   <button class="sw" id="meas" type="button" aria-pressed="false" aria-label="Measure the Philips lights"><i></i></button></div>
  <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">🔢 Show the numbers</b><span class="sub">R G B for each point: from the box, to the lights, and the change in brightness.</span></div>
   <button class="sw" id="numsOn" type="button" aria-pressed="false" aria-label="Show the numbers"><i></i></button></div>
  <pre class="nums" id="nums" hidden></pre>
  <button type="button" class="wide" id="numsCopy" hidden>📋 Copy these numbers</button>
-</section>
-
-<section>
  <div class="row">
-  <div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">Record every box frame</b><span class="sub" id="recinfo">Off</span></div>
+  <div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">⏺️ Record every box frame</b><span class="sub" id="recinfo">Off</span></div>
   <button class="sw" id="rec" type="button" aria-pressed="false" aria-label="Record every box frame"><i></i></button>
  </div>
 </section>
