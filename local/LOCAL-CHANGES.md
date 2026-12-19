@@ -111,3 +111,7 @@ Tests: tests/test_hue_strips_app_as_sent.py (5); test_hue_strips_old_keys.py fol
 - P2. Every step row whose value is not its default (the yellow value) shows a small ↺ button: it puts that
   one value back to the default (`tv_colour.TYPE_KEYS`); on a colour row it also clears the lean. It goes
   through the same save and Undo as the − / + buttons. Test: `tests/test_hue_strips_page_reset.py`.
+- P3. A section "Dim colours" for each type: "Lift dim colours" (the type's `lift`, 30-100, 3 a step so 61 and
+  100 are both on the way; it had no control before), with "Follow the TV picture" and "Faint light off" moved
+  there from "Whole picture". One line under them says what the lift does now: an example in numbers, or that
+  the TV's level sets it while "Follow the TV picture" is on (`order` 0). No value changes by itself.

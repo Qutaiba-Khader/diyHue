@@ -28,9 +28,15 @@ class PageReset(unittest.TestCase):
     def test_whole_picture_defaults_are_the_servers(self):
         whole = re.search(r"const WHOLE=\{(.*?)\};", PAGE, re.S).group(1)
         found = re.findall(r"(\w+):\[[^\]]*?,\d+,(\d+),(\d+),(\d+),", whole)
-        self.assertEqual(len(found), 6)
+        dim = re.search(r"const DIM=\{(.*?)\};", PAGE, re.S).group(1)
+        found += re.findall(r"(\w+):\[[^\]]*?,\d+,(\d+),(\d+),(\d+),", dim)
+        self.assertEqual(sorted(k for k, *_ in found), ["apl", "bri", "dark", "lift", "rich", "warm", "white"])
         for key, lo, hi, default in found:
             self.assertEqual((int(lo), int(hi), int(default)), tuple(tv_colour.TYPE_KEYS[key]), key)
+
+    def test_lift_steps_pass_through_61_and_100(self):
+        step = int(re.search(r"lift:\['Lift dim colours','[^']*',(\d+),30,100,100", PAGE).group(1))
+        self.assertEqual((100 - 61) % step, 0)   # the owner's HDR xbox value stays reachable from the default
 
     def test_colour_and_light_defaults_are_the_servers(self):
         self.assertIn("STEP[c[0]]=[c[1],'',10,0,300,100,pc]", PAGE)
