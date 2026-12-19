@@ -99,11 +99,10 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
 .pf .pu span{min-width:0;display:flex;flex-direction:column}.pf .pu b{font-size:16px;overflow-wrap:anywhere}.pf .pu small{font-size:12px;color:#a5abbc}.pf.chd .pu small{color:#f2c94c}
 .pb{height:48px;flex:none;border-radius:12px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:14px;font-weight:600;padding:0 12px;cursor:pointer;touch-action:manipulation}
 .pb:disabled{background:var(--card);color:#8d93a5;cursor:default}.pb.go{background:#f2c94c;border-color:#f2c94c;color:#141413}.pb.w{width:100%}.pb.dash{border-style:dashed}.pb.del{color:#ff9aa5}.pb.m{width:44px;padding:0;font-size:20px}
-.pf .pm2{flex-direction:column;align-items:stretch;gap:6px}.pf .pm2 .cps{gap:6px}
+.pf .pm2{flex-direction:column;align-items:stretch;gap:6px}
 #rowsD .rw>div{flex-wrap:wrap;justify-content:flex-end}#rowsD .nm{flex:1 0 100%;padding:4px 0 0}
 .lean{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.lean[hidden]{display:none!important}
-.lean button,.cps button{height:48px;border-radius:12px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;min-width:0}
-.cps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cps button{background:var(--tile)}
+.lean button{height:48px;border-radius:12px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;min-width:0}
 button.mini{font:inherit;color:var(--fg);text-align:left;border:2px solid var(--btnline);cursor:pointer;touch-action:manipulation;padding:8px}
 button.mini.can{background:var(--accbg);border-color:var(--acc)}button.mini.can span,button.mini.can #snAreaTap{color:var(--acc)}
 button.mini span{display:flex;justify-content:space-between;width:100%}
@@ -305,7 +304,7 @@ const DIM={lift:['Lift dim colours','Lower = brighter',3,30,100,100,v=>String(v)
 const STEP={};Object.keys(WHOLE).forEach(k=>STEP[k]=WHOLE[k]);Object.keys(DIM).forEach(k=>STEP[k]=DIM[k]);COL.forEach(c=>STEP[c[0]]=[c[1],'',10,0,300,100,pc]);LIGHTS.forEach(l=>STEP['b_'+l[0]]=[l[1],'',10,0,200,100,pc]);
 const $=id=>document.getElementById(id);
 let P=null,busy=false,timer=null,showNums=false,numsText='';
-let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={P:true},pfMenu=null,pfCopy=false,pfKey='',tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cf={a:'',t:null,pick:null},cpKey='',cpUndo=null,asOpen=false,asPick=null,asKey='',asWait=null,areaWas=null;
+let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={P:true},pfMenu=null,pfKey='',tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cf={a:'',t:null,pick:null},cpKey='',cpUndo=null,asOpen=false,asPick=null,asKey='',asWait=null,areaWas=null;
 const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="${d}"/></svg>`,MINUS=ic('M5 12h14'),PLUS=ic('M5 12h14M12 5v14');
 
 const stepRow=(k,cls)=>{const S=STEP[k];return `<button class="rs" type="button" id="r-${k}" data-reset="${k}" hidden aria-label="${S[0]} back to default" title="Back to default">↺</button><button class="pm s" type="button" data-k="${k}" data-d="-1" aria-label="${S[0]} less">${MINUS}</button><span class="val${cls||''}" id="v-${k}">–</span><button class="pm s" type="button" data-k="${k}" data-d="1" aria-label="${S[0]} more">${PLUS}</button>`};
@@ -377,13 +376,12 @@ const when=t=>{const d=new Date(t*1000),z=n=>String(n).padStart(2,'0');return d.
 function drawPf(){const q=P&&P.profiles&&P.profiles[sel];if(!q)return;const ch=q.changed.length,names=q.changed.map(k=>STEP[k]?STEP[k][0]:k==='keepWhite'?'Keep white':k.indexOf('l_')===0?'Lean':k);
  $('pfT').textContent='Profiles for '+NAMES[sel]+(P.areas?' · '+P.areas.inUse:'');$('sumP').textContent='Using '+q.active+(ch?' · '+ch+' change'+(ch>1?'s':'')+' not saved':' · saved');
  $('pfBack').hidden=!ch;$('pfNew').disabled=q.list.length>=12;$('pfNew').textContent=q.list.length>=12?'✖ 12 profiles is the most for one type':'＋ New profile from the current values';
- if(pfMenu!==null&&!q.list.some(r=>r.name===pfMenu)){pfMenu=null;pfCopy=false}
- const key=JSON.stringify([sel,q,pfMenu,pfCopy]);if(key===pfKey)return;pfKey=key;
+ if(pfMenu!==null&&!q.list.some(r=>r.name===pfMenu)){pfMenu=null}
+ const key=JSON.stringify([sel,q,pfMenu]);if(key===pfKey)return;pfKey=key;
  $('rowsP').innerHTML=q.list.map(r=>{const use=r.name===q.active,n=esc(r.name),last=q.list.length<2;
   const sub=use?(ch?'In use · changed: '+esc([...new Set(names)].slice(0,3).join(', '))+(new Set(names).size>3?'…':''):'In use · saved'):'Saved '+when(r.saved);
   const save=use?(ch?`<button type="button" class="pb go" data-psave="${n}">💾 Save</button>`:`<button type="button" class="pb" disabled>✓ Saved</button>`):`<button type="button" class="pb" data-psave="${n}">💾 Save here</button>`;
-  const menu=pfMenu!==r.name?'':`<div class="pm2">`+(pfCopy?`<span class="sub">Copy “${n}” to</span><div class="cps">`+Object.keys(NAMES).filter(k=>k!==sel).map(k=>`<button type="button" data-pcopy="${n}" data-to="${k}">${NAMES[k]}</button>`).join('')+`</div>`
-   :`<button type="button" class="pb w" data-pren="${n}">✏️ Rename</button><button type="button" class="pb w" data-pcopyto="${n}">📋 Copy to another type</button><button type="button" class="pb w del" data-pdel="${n}"${use||last?' disabled':''}>${last?'✖ Delete: the last profile stays':use?'✖ Delete: in use, use another one first':'🗑️ Delete'}</button>`)+`</div>`;
+  const menu=pfMenu!==r.name?'':`<div class="pm2">`+(`<button type="button" class="pb w" data-pren="${n}">✏️ Rename</button><button type="button" class="pb w del" data-pdel="${n}"${use||last?' disabled':''}>${last?'✖ Delete: the last profile stays':use?'✖ Delete: in use, use another one first':'🗑️ Delete'}</button>`)+`</div>`;
   return `<div class="pf${use?' use':''}${use&&ch?' chd':''}"><div><button type="button" class="pu" data-puse="${n}" aria-pressed="${use}"><i aria-hidden="true"></i><span><b>${n}</b><small>${sub}</small></span></button>${save}<button type="button" class="pb m" data-pmenu="${n}" aria-expanded="${pfMenu===r.name}" aria-label="More for profile ${n}">⋯</button></div>${menu}</div>`}).join('')}
 async function pf(op,msg){for(let i=0;i<60&&(dirty||sending);i++)await new Promise(r=>setTimeout(r,50));
  if(dirty||sending||busy){tySay('Still saving the last change. Try again',true);return}
@@ -458,9 +456,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&asOpen){asOpen=fals
 function pfClick(b,d){const q=P&&P.profiles&&P.profiles[sel];if(!q)return true;const ch=q.changed.length;
  if(d.puse!==undefined){if(d.puse===q.active)return true;if(ch&&!confirm('Profile '+q.active+' has '+ch+' change'+(ch>1?'s':'')+' not saved. Use '+d.puse+' and drop them?'))return true;pf({op:'use',name:d.puse},'Using profile '+d.puse+' for '+NAMES[sel])}
  else if(d.psave!==undefined){if(d.psave!==q.active&&!confirm('Replace profile '+d.psave+' with the values on the lights now?'))return true;pf({op:'save',name:d.psave},'Saved in profile '+d.psave)}
- else if(d.pmenu!==undefined){pfMenu=pfMenu===d.pmenu?null:d.pmenu;pfCopy=false;draw()}
- else if(d.pcopyto!==undefined){pfCopy=true;draw()}
- else if(d.pcopy!==undefined){pfMenu=null;pfCopy=false;pf({op:'copy',name:d.pcopy,toType:d.to},'Copied '+d.pcopy+' to '+NAMES[d.to])}
+ else if(d.pmenu!==undefined){pfMenu=pfMenu===d.pmenu?null:d.pmenu;draw()}
  else if(d.pren!==undefined){const to=prompt('New name for profile '+d.pren+' (up to 24 letters)',d.pren);if(to===null||!to.trim()||to.trim()===d.pren)return true;pfMenu=null;pf({op:'rename',name:d.pren,to:to.trim()},'Renamed to '+to.trim())}
  else if(d.pdel!==undefined){if(!confirm('Delete profile '+d.pdel+' of '+NAMES[sel]+'? This cannot be undone.'))return true;pfMenu=null;pf({op:'delete',name:d.pdel},'Deleted profile '+d.pdel)}
  else if(b.id==='pfBack'){if(!confirm('Drop the '+ch+' change'+(ch>1?'s':'')+' and go back to profile '+q.active+' as saved?'))return true;pf({op:'revert'},'Back to profile '+q.active+' as saved')}
@@ -473,7 +469,7 @@ function drawPv(){const v=pv&&pv.type===sel?pv:null,sd=v&&v.sides;
  if(v&&v.samples)v.samples.forEach(x=>{const b=$('cb-'+x.name),a=$('ca-'+x.name);if(b){b.style.background=css(x.box);a.style.background=css(x.lights)}})}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P)return;const d=b.dataset;
  if(asClick(b,d)||cpClick(b,d)||pfClick(b,d))return;
- if(d.ty){if(T&&T[d.ty]&&d.ty!==sel){sel=d.ty;openCol=null;pfMenu=null;pfCopy=false;cf={a:'',t:null,pick:null};cpUndo=null;draw();load()}}
+ if(d.ty){if(T&&T[d.ty]&&d.ty!==sel){sel=d.ty;openCol=null;pfMenu=null;cf={a:'',t:null,pick:null};cpUndo=null;draw();load()}}
  else if(d.sec){secs[d.sec]=!secs[d.sec];draw()}
  else if(d.tsec){const o=$('bodyT').hidden;$('bodyT').hidden=!o;b.setAttribute('aria-expanded',o);b.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}
  else if(d.open){openCol=openCol===d.open?null:d.open;draw()}

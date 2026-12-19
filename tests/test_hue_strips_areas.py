@@ -690,8 +690,10 @@ class PageTests(unittest.TestCase):
         self.assertIn('maxlength="%d"' % hs.PROFILE_NAME_MAX, PAGE)
         self.assertIn("n.length>%d?n.slice(0,%d)" % (hs.PROFILE_NAME_MAX, hs.PROFILE_NAME_MAX), PAGE)
         self.assertIn("full=q.list.length>=%d" % hs.PROFILE_MAX, PAGE)
-        for gone in ("tyReset", "data-copy=", "Copy the values from"):   # the parts this section replaced
+        for gone in ("tyReset", "data-copy=", "Copy the values from",   # the parts this section replaced
+                     "Copy to another type", "pcopy", "pfCopy"):        # owner 2026-12-19 "احذفه": no copy outward in the profile menu
             self.assertNotIn(gone, PAGE)
+        self.assertEqual(PAGE.count("op:'copy'"), 1)             # the one copy the page asks for is the copy into here
 
     # U-AREA-02
     def test_what_would_drop_unsaved_changes_asks_first_and_undo_brings_them_back(self):

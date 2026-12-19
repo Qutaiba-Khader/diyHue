@@ -132,7 +132,7 @@ Tests: tests/test_hue_strips_app_as_sent.py (5); test_hue_strips_old_keys.py fol
   aside as `colour-profiles.json.unusable`, never written over. Start-up reading is one function, `load_saved`.
 - Q2. Page: section "Profiles for <type>" under the type tiles: tap a profile = on the lights at once (asks when
   changes are not saved), "Save" / "Save here", "Back to saved", "New profile from the current values", and
-  per profile Rename, Copy to another type, Delete. The type tiles show the profile in use (`*` = not saved).
+  per profile Rename, Delete ("Copy to another type" removed 2026-12-19 on the owner's word: a copy only goes into the open one). The type tiles show the profile in use (`*` = not saved).
 - Q3. Sweep of settings that cancel or need each other (table in `docs/flow-map/deps.md`). The page decides
   every grey mark in one function, `marks()`, and the tests run that very function with Node against the
   service for every mix. New marks: a type's values grey with the reason while the TV app is silent or while

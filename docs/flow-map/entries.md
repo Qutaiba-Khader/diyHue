@@ -8,4 +8,4 @@ Owner = the area or test family that exercises it. A row with `TODO` fails the g
 | http | `PUT /box {profile}` | `local/hue-strips/hue_strips.py` | manual: profiles, P-PROF-17 |
 | main | `main` | `local/hue-strips/hue_strips.py` | manual: service start, P-PROF-01, P-PROF-02, P-PROF-14 |
 | ui | `marks() on every draw` | `local/hue-strips/page.html` | manual: deps, C-DEP-01 |
-| ui | `profile buttons (use, save, back, new, rename, copy, delete)` | `local/hue-strips/page.html` | manual: U-PROF-01, U-PROF-02 |
+| ui | `profile buttons (use, save, back, new, rename, delete)` | `local/hue-strips/page.html` | manual: U-PROF-01, U-PROF-02 |
