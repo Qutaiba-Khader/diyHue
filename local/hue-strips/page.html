@@ -89,6 +89,7 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
 .rw .val{width:56px;flex:none;text-align:center;font-family:'Space Grotesk',Inter,sans-serif;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
 .rw .val.w{width:66px}.rw .val.ch{color:var(--acc)}
 .rs{width:40px;height:48px;flex:none;border-radius:12px;border:1px solid var(--btnline);background:var(--tile);color:var(--acc);font-size:20px;font-weight:700;cursor:pointer;touch-action:manipulation;padding:0}.rs[hidden]{display:none}
+.rw.deadrow .pm,.rw.deadrow .val,.rw.deadrow .rs{opacity:.35;cursor:default}.rw.deadrow .nm b{color:#8d93a5}.rw.deadrow .nm small{color:#ff9aa5}.typeoff{opacity:.5}
 #rowsD .rw>div{flex-wrap:wrap;justify-content:flex-end}#rowsD .nm{flex:1 0 100%;padding:4px 0 0}
 .lean{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.lean[hidden]{display:none!important}
 .lean button,.cps button{height:48px;border-radius:12px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;min-width:0}
@@ -271,13 +272,17 @@ function draw(){if(!T||!sel)return;const p=T[sel],live=P&&P.tvgate,known=P&&P.tv
  $('tyState').textContent=!p.on?'Off: colours go out as the box sent them':live===sel?'Playing now, changes show at once':'Not playing now, changes show when it plays';
  Object.keys(STEP).forEach(k=>{const S=STEP[k],e=$('v-'+k);e.textContent=S[6](p[k]);e.classList.toggle('ch',p[k]!==S[5]);$('r-'+k).hidden=p[k]===S[5]&&!p['l_'+k]});
  COL.forEach(([k,n,l,r])=>{const v=p['l_'+k];$('lt-'+k).textContent=v?'→ '+(v<0?l:r)+' '+Math.abs(v):'no lean';$('lr-'+k).hidden=openCol!==k;document.querySelector('[data-open="'+k+'"]').setAttribute('aria-expanded',openCol===k)});
+ // a control another setting overrides is greyed, with the reason: the lift while the TV's level sets it; every value of a type that is off
+ const liftDead=!!p.apl&&!p.order,lr=$('v-lift').closest('.rw');lr.classList.toggle('deadrow',liftDead);lr.querySelectorAll('button').forEach(b=>b.disabled=liftDead);
+ lr.querySelector('.nm small').textContent=liftDead?'✖ Off while Follow the TV picture is on':DIM.lift[1];
+ ['rowsC','rowsW','rowsD','rowsL'].forEach(id=>$(id).classList.toggle('typeoff',!p.on));
  $('kw').setAttribute('aria-pressed',!!p.keepWhite);
  const chC=COL.filter(c=>p[c[0]]!==100||p['l_'+c[0]]).map(c=>{const l=p['l_'+c[0]];return c[1]+(p[c[0]]!==100?' '+p[c[0]]+' %':'')+(l?' → '+(l<0?c[2]:c[3]):'')});
  const chL=LIGHTS.filter(l=>p['b_'+l[0]]!==100).map(l=>l[1]+' '+p['b_'+l[0]]+' %');
  $('sumC').textContent=chC.length?chC.join(', '):'No change';
  $('sumW').textContent=['Strength '+p.rich+' %',p.warm+' K','Brightness '+p.bri+' %'].concat(p.white<100?['White '+p.white+' %']:[]).concat(p.keepWhite?[]:['white follows warmth']).join(', ');
  $('sumD').textContent=[p.lift<100?'Lifted '+p.lift:'No lift'].concat(p.apl?['Follows the TV '+p.apl+' %']:[]).concat(p.dark?['Faint light off '+p.dark]:[]).join(', ');
- $('dimNote').textContent=p.apl&&!p.order?'While Follow the TV picture is on, the TV\'s level sets the lift and the number above waits.':p.lift<100?'Example at '+p.lift+': a dim 64 goes out as about '+Math.round(255*Math.pow(64/255,p.lift/100))+'. Full white stays 255.':'At 100 dim colours go out as sent.';
+ $('dimNote').textContent=p.apl&&!p.order?'While Follow the TV picture is on, the TV\'s level sets the lift. Set it to Off to use the number above.':p.lift<100?'Example at '+p.lift+': a dim 64 goes out as about '+Math.round(255*Math.pow(64/255,p.lift/100))+'. Full white stays 255.':'At 100 dim colours go out as sent.';
  $('sumL').textContent='Philips lights · '+(chL.length?chL.join(', '):'No change');
  $('sumR').textContent='From another type, or back to today';
  ['C','W','D','L','R'].forEach(k=>{const o=!!secs[k],h=document.querySelector('[data-sec="'+k+'"]');$('body'+k).hidden=!o;h.setAttribute('aria-expanded',o);h.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')});

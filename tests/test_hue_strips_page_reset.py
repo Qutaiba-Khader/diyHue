@@ -34,6 +34,12 @@ class PageReset(unittest.TestCase):
         for key, lo, hi, default in found:
             self.assertEqual((int(lo), int(hi), int(default)), tuple(tv_colour.TYPE_KEYS[key]), key)
 
+    def test_lift_row_is_dead_while_the_tv_level_sets_it(self):
+        self.assertIn("const liftDead=!!p.apl&&!p.order", PAGE)                    # order 0 only: hue_strips LiftFollow.step
+        self.assertIn("lr.querySelectorAll('button').forEach(b=>b.disabled=liftDead)", PAGE)
+        self.assertIn("Off while Follow the TV picture is on", PAGE)
+        self.assertIn(".classList.toggle('typeoff',!p.on)", PAGE)
+
     def test_lift_steps_pass_through_61_and_100(self):
         step = int(re.search(r"lift:\['Lift dim colours','[^']*',(\d+),30,100,100", PAGE).group(1))
         self.assertEqual((100 - 61) % step, 0)   # the owner's HDR xbox value stays reachable from the default

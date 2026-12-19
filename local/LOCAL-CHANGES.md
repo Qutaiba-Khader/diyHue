@@ -115,3 +115,6 @@ Tests: tests/test_hue_strips_app_as_sent.py (5); test_hue_strips_old_keys.py fol
   100 are both on the way; it had no control before), with "Follow the TV picture" and "Faint light off" moved
   there from "Whole picture". One line under them says what the lift does now: an example in numbers, or that
   the TV's level sets it while "Follow the TV picture" is on (`order` 0). No value changes by itself.
+- P4. A control another setting overrides is greyed with its reason: the "Lift dim colours" row is disabled
+  while "Follow the TV picture" is on (`order` 0: the TV's level sets the lift, `LiftFollow.step`), and every
+  value of a type that is switched off is greyed (still editable, used once the type is on).
