@@ -538,7 +538,7 @@ class PageTests(unittest.TestCase):
     def test_every_change_the_page_asks_for_is_one_the_service_takes(self):
         import re
         asked = set(re.findall(r"\{op:'(\w+)'", PAGE))
-        self.assertEqual(asked, {"use", "save", "revert", "new", "rename", "copy", "delete"})
+        self.assertEqual(asked, {"use", "save", "revert", "reset", "new", "rename", "copy", "delete"})
         box = hs.Box()
         box.profiles.load()
         for what in asked:   # none of them is an unknown op to the service

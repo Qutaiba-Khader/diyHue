@@ -22,7 +22,7 @@ playing type's values go out inside the spec (tv_spec_now -> spec["type"]): our 
 diyHue reads them once a second from GET /box ("tvspec") for the Philips lights. A type's switch ("on" = the old
 syncTypes) off = that type's colours go out as the box sent them.
 Stdlib only."""
-import hmac, json, math, os, socket, ssl, sys, threading, time, urllib.parse, urllib.request
+import hmac, json, math, os, shutil, socket, ssl, sys, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import tv_colour
@@ -194,6 +194,14 @@ class Types:
 
 
 PROFILE_MAX, PROFILE_NAME_MAX = 12, 24   # profiles for one type; letters in a profile's name
+# The entertainment areas a first start keeps profiles for (the owner's two diyHue areas); one seen later is added.
+AREAS_DEFAULT = tuple(a.strip() for a in os.environ.get("HUE_STRIPS_AREAS", "Philips,Esp32 strips").split(",") if a.strip())
+AREA_MAX, AREA_NAME_MAX = 8, 64
+
+
+def area_name(v):
+    """An entertainment area's name as kept (the name the sender's stream carries) -> the name or None."""
+    return v if isinstance(v, str) and 0 < len(v) <= AREA_NAME_MAX and v.isprintable() and v == v.strip() else None
 
 
 def profile_name(v):
@@ -205,26 +213,63 @@ def profile_name(v):
 
 
 class Profiles:
-    """Saved sets of one type's values (owner 2026-12-19). The values in use stay where they were (Types, changed
-    live by the page); a profile is a kept copy of them: "use" lays a profile over the values in use, "save" keeps
-    the values in use in a profile. Each type has its own list and always at least one profile; the first time, the
-    values in use become profile "1" of every type. The type's on/off switch is not part of a profile."""
+    """Saved sets of one type's values (owner 2026-12-19), kept for each entertainment area (owner 2026-12-19, later
+    the same day: "tie the profiles to the area"). Every area has, for each type, its own list of profiles, its own
+    profile in use and its own values in use. The area in use is the one the sender streams to (set_area); its
+    values in use are the live ones (Types, changed by the page), the other areas' wait in "work". A profile is a
+    kept copy: "use" lays it over that area's values in use, "save" keeps those in it. Each list always holds at
+    least one profile. The type's on/off switch is not part of a profile and not per area.
+    File: {"types": the area in use, "area": its name, "others": {area: ...}} - "types" is what the file held before
+    the areas, so the earlier code can still read it."""
 
-    def __init__(self, types, path=None):
+    def __init__(self, types, path=None, areas=None):
         self.types, self.path = types, path
         self.lock = threading.Lock()   # taken before types.lock, never the other way round
-        self.data = {}
+        self.first = tuple(areas if areas is not None else AREAS_DEFAULT)   # the areas a first start makes
+        self.area = self.first[0] if self.first else "area"
+        self.all = {}
         self.error = ""
+
+    @property
+    def data(self):
+        """The area in use: {type: {"active", "list"}}."""
+        return self.all.get(self.area, {})
 
     def _live(self):
         with self.types.lock:
             return {t: dict(v) for t, v in self.types.values.items()}
 
-    def load(self, now=None):
-        """Reads the file; whatever is missing or unusable is made from the values in use. A first start writes it."""
-        now = time.time() if now is None else now
-        raw, err = Types._read(self.path) if self.path else ({}, "")
-        live, data = self._live(), {}
+    def _work(self, area, t):
+        """The values in use of one area and type. Caller holds the lock."""
+        return self._live()[t] if area == self.area else dict(self.all[area][t]["work"])
+
+    def _set_work(self, area, t, values):
+        """-> what went wrong with the saving of the live values, or "". Caller holds the lock."""
+        if area == self.area:
+            return self.types.put({t: dict(values)})   # in use at once, also when the disk refused it
+        self.all[area][t]["work"] = tv_colour.clean_type(values, self.all[area][t]["work"])
+        return ""
+
+    @staticmethod
+    def _raw(path):
+        """-> (the file's object or {}, what went wrong or "")."""
+        if not path:
+            return {}, ""
+        try:   # the profiles file
+            with open(path) as f:
+                got = json.load(f)
+        except FileNotFoundError:
+            return {}, ""
+        except (OSError, ValueError) as e:
+            return {}, "%s not usable (%s)" % (os.path.basename(path), str(e)[:80])
+        if not isinstance(got, dict) or not isinstance(got.get("types", got), dict):
+            return {}, "%s not usable (no profiles in it)" % os.path.basename(path)
+        return got, ""
+
+    @staticmethod
+    def _clean(raw, live, now, work=False):
+        """One area as read -> {type: {"active", "list"[, "work"]}}; what is missing or unusable is made from `live`."""
+        data = {}
         for t in TYPE_NAMES:
             one = raw.get(t) if isinstance(raw.get(t), dict) else {}
             rows, seen = [], set()
@@ -240,8 +285,40 @@ class Profiles:
                 rows = [{"name": "1", "values": dict(live[t]), "saved": now}]
             active = one.get("active")
             data[t] = {"active": active if any(r["name"] == active for r in rows) else rows[0]["name"], "list": rows}
+            if work:
+                data[t]["work"] = tv_colour.clean_type(one.get("work"), live[t])
+        return data
+
+    @staticmethod
+    def _copy(one, live):
+        """A new area made from another: the same lists and profiles in use; its values in use = `live`."""
+        return {t: {"active": v["active"], "list": [dict(r, values=dict(r["values"])) for r in v["list"]],
+                    "work": dict(live[t])} for t, v in one.items()}
+
+    def load(self, now=None):
+        """Reads the file; whatever is missing or unusable is made from the values in use. A first start writes it.
+        A file from before the areas (only "types"): what it holds goes to every first area, so nothing changes."""
+        now = time.time() if now is None else now
+        raw, err = self._raw(self.path)
+        live = self._live()
+        had = raw.get("types", raw) if raw else {}
+        area = area_name(raw.get("area")) if raw else None
+        others = raw.get("others") if isinstance(raw.get("others"), dict) else {}
+        new = {}
+        cur = self._clean(had, live, now)
+        new[area or self.area] = cur
+        for name, one in others.items():
+            name = area_name(name)
+            if name and name not in new and isinstance(one, dict) and len(new) < AREA_MAX:
+                new[name] = self._clean(one, live, now, work=True)
+        made = False
+        for name in self.first:   # an area not kept yet (a first start, a file from before the areas): a copy
+            if name not in new and len(new) < AREA_MAX:
+                new[name], made = self._copy(cur, live), True
         with self.lock:
-            self.data, self.error = data, ""
+            self.all, self.error = new, ""
+            if area:
+                self.area = area
             if err:   # a file that cannot be read is put aside, never written over: the owner may want what is in it
                 try:
                     os.replace(self.path, self.path + ".unusable")
@@ -249,7 +326,12 @@ class Profiles:
                 except OSError:
                     self.error = err + ": profiles work until the next restart"
                     return
-            if not raw:   # no usable file: the values in use are kept as profile "1" from now on
+            if not raw or made:   # no usable file, or areas added: kept from now on
+                if raw and made and self.path and not os.path.exists(self.path + ".before-areas"):
+                    try:   # the file as it was, once
+                        shutil.copyfile(self.path, self.path + ".before-areas")
+                    except OSError as e:
+                        print("profiles: no copy of the file from before the areas (%s)" % str(e)[:80], file=sys.stderr, flush=True)
                 self._save()
             self.error = self.error or err
 
@@ -260,7 +342,8 @@ class Profiles:
         try:
             tmp = self.path + ".tmp"
             with open(tmp, "w") as f:
-                json.dump({"types": self.data}, f, indent=1)
+                json.dump({"types": self.data, "area": self.area,
+                           "others": {a: v for a, v in self.all.items() if a != self.area}}, f, indent=1)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, self.path)
@@ -268,6 +351,26 @@ class Profiles:
         except OSError as e:
             self.error = "profiles not saved on the Pi (%s): they work until the next restart" % str(e)[:80]
         return self.error
+
+    def set_area(self, name):
+        """The sender streams to this area now: its values in use become the live ones, the last area's are kept.
+        An area not seen before starts as a copy of the one in use. -> True when the area in use changed."""
+        name = area_name(name)
+        with self.lock:
+            if name is None or name == self.area or not self.all:
+                return False
+            live = self._live()
+            if name not in self.all:
+                if len(self.all) >= AREA_MAX:
+                    return False
+                self.all[name] = self._copy(self.data, live)
+            for t, one in self.data.items():
+                one["work"] = dict(live[t])
+            new = self.all[name]
+            self.area = name
+            self.types.put({t: one.pop("work") for t, one in new.items()})
+            self._save()
+            return True
 
     def _free(self, rows, want=None):
         """A name not in this list: the lowest free number, or `want`, else `want 2`, `want 3`... A list holds fewer
@@ -279,33 +382,47 @@ class Profiles:
         return next(name for name in tries if name.lower() not in taken)
 
     def op(self, body, now=None):
-        """One change asked by the page -> the refusal or None. {"type", "op": use | save | revert | new | rename |
-        copy | delete, "name", "to" (rename), "toType" (copy)}; "name" left out = the profile in use."""
+        """One change asked by the page -> the refusal or None. {"type", "op": use | save | revert | reset | new |
+        rename | copy | delete, "name", "to" (rename), "toType" / "toArea" (copy), "area"}; "name" left out = the
+        profile in use, "area" left out = the area in use."""
         now = time.time() if now is None else now
         if not isinstance(body, dict) or body.get("type") not in TYPE_NAMES:
             return "profile.type: one of " + ", ".join(TYPE_NAMES)
         t, what = body["type"], body.get("op")
-        if what not in ("use", "save", "revert", "new", "rename", "copy", "delete"):
-            return "profile.op: use, save, revert, new, rename, copy or delete"
+        if what not in ("use", "save", "revert", "reset", "new", "rename", "copy", "delete"):
+            return "profile.op: use, save, revert, reset, new, rename, copy or delete"
         with self.lock:
-            if t not in self.data:
+            if not self.all:
                 return "profiles are not loaded"
-            one = self.data[t]
+            area = body.get("area", self.area)
+            if not isinstance(area, str) or area not in self.all:
+                return "profile.area: one of " + ", ".join(self.all)
+            one = self.all[area][t]
             rows = one["list"]
             name = body.get("name", None if what == "new" else one["active"])
             row = next((r for r in rows if r["name"] == name), None)
             if what != "new" and row is None:
                 return "profile.name: no such profile for this type"
-            if what in ("use", "revert"):
+            if what in ("use", "revert", "reset"):
                 if what == "revert":
                     row = next(r for r in rows if r["name"] == one["active"])
-                err = self.types.put({t: dict(row["values"])})   # in use at once, also when the disk refused it
-                if one["active"] != row["name"]:
+                if what == "reset":   # the values in use back to the defaults ("neutral": true = to no effect at all);
+                    if body.get("neutral") is True:   # the saved profiles stay as they are
+                        values = tv_colour.neutral_type()
+                    else:
+                        with self.types.lock:
+                            values = dict(self.types.today[t])
+                else:
+                    values = row["values"]
+                err = self._set_work(area, t, values)
+                if what != "reset" and one["active"] != row["name"]:
                     one["active"] = row["name"]
+                    err = self._save() or err
+                elif area != self.area:
                     err = self._save() or err
                 return err or None
             elif what == "save":
-                row["values"], row["saved"], one["active"] = self._live()[t], now, row["name"]
+                row["values"], row["saved"], one["active"] = self._work(area, t), now, row["name"]
             elif what == "new":
                 if len(rows) >= PROFILE_MAX:
                     return "profile: at most %d for one type" % PROFILE_MAX
@@ -314,7 +431,7 @@ class Profiles:
                     return "profile.name: 1 to %d letters" % PROFILE_NAME_MAX
                 if any(r["name"].lower() == new.lower() for r in rows):
                     return "profile.name: this type already has a profile with that name"
-                rows.append({"name": new, "values": self._live()[t], "saved": now})
+                rows.append({"name": new, "values": self._work(area, t), "saved": now})
                 one["active"] = new
             elif what == "rename":
                 new = profile_name(body.get("to"))
@@ -326,13 +443,25 @@ class Profiles:
                     one["active"] = new
                 row["name"] = new
             elif what == "copy":
-                to = body.get("toType")
-                if to not in TYPE_NAMES or to not in self.data:
+                if "toType" not in body and "toArea" not in body:
+                    return "profile.toType / profile.toArea: where the copy goes"
+                to, to_area = body.get("toType", t), body.get("toArea", area)
+                if to not in TYPE_NAMES:
                     return "profile.toType: one of " + ", ".join(TYPE_NAMES)
-                there = self.data[to]["list"]
+                if not isinstance(to_area, str) or to_area not in self.all:
+                    return "profile.toArea: one of " + ", ".join(self.all)
+                there = self.all[to_area][to]["list"]
                 if len(there) >= PROFILE_MAX:
                     return "profile: at most %d for one type" % PROFILE_MAX
-                there.append({"name": self._free(there, row["name"]), "values": dict(row["values"]), "saved": now})
+                want = profile_name(body["as"]) if "as" in body else row["name"]   # "as": the copy's own name
+                if want is None:
+                    return "profile.as: 1 to %d letters" % PROFILE_NAME_MAX
+                made = {"name": self._free(there, want), "values": dict(row["values"]), "saved": now}
+                there.append(made)
+                if body.get("use") is True:   # "add and use it now": the copy is the target's profile in use at once
+                    self.all[to_area][to]["active"] = made["name"]
+                    err = self._set_work(to_area, to, made["values"])
+                    return self._save() or err or None
             else:   # delete
                 if len(rows) < 2:
                     return "profile: the last profile of a type stays"
@@ -341,17 +470,95 @@ class Profiles:
                 rows.remove(row)
             return self._save() or None
 
+    def _state(self, area, live):
+        out = {}
+        for t, one in self.all[area].items():
+            cur = next(r for r in one["list"] if r["name"] == one["active"])
+            now = live[t] if area == self.area else one["work"]
+            out[t] = {"active": one["active"], "changed": sorted(k for k in now if now[k] != cur["values"].get(k)),
+                      "list": [{"name": r["name"], "saved": r["saved"]} for r in one["list"]]}
+        return out
+
     def state(self):
-        """For the page: each type's profile in use, whether the values in use differ from it, and the list."""
+        """For the page, the area in use: each type's profile in use, whether the values in use differ from it, and
+        the list."""
         live = self._live()
         with self.lock:
-            out = {}
-            for t, one in self.data.items():
-                cur = next(r for r in one["list"] if r["name"] == one["active"])
-                diff = sorted(k for k in live[t] if live[t][k] != cur["values"].get(k))
-                out[t] = {"active": one["active"], "changed": diff,
-                          "list": [{"name": r["name"], "saved": r["saved"]} for r in one["list"]]}
-            return out
+            return self._state(self.area, live) if self.all else {}
+
+    def areas(self):
+        """For the page: the area in use, every area kept, and each one's state and values in use."""
+        live = self._live()
+        with self.lock:
+            return {"inUse": self.area, "list": list(self.all),
+                    "profiles": {a: self._state(a, live) for a in self.all},
+                    "values": {a: {t: dict(live[t] if a == self.area else one["work"]) for t, one in v.items()}
+                               for a, v in self.all.items()}}
+
+
+def tv_set_area(name, base=None):
+    """The TV app streams to the entertainment area with this name: its own action hue-area on the bridge it is
+    streaming to -> the refusal or ""."""
+    base = base or TV_APP_URL
+    try:   # the TV app's own page server
+        st = json.load(urllib.request.urlopen(base + "/api/state", timeout=5))
+        bridges = [b for b in ((st.get("hue") or {}).get("bridges") or []) if isinstance(b, dict)]
+        b = next((x for x in bridges if x.get("streaming")), None)
+        if b is None:
+            return "the TV app is not streaming to a bridge now"
+        a = next((x for x in b.get("areas") or [] if isinstance(x, dict) and x.get("name") == name), None)
+        if a is None:
+            return "the TV app's bridge has no area with that name"
+        if b.get("areaId") == a.get("id"):
+            return ""
+        form = urllib.parse.urlencode({"action": "hue-area", "host": b.get("host", ""), "id": a.get("id", "")}).encode()
+        ans = json.load(urllib.request.urlopen(urllib.request.Request(base + "/api/do", data=form, headers={"X-Ambient": "1"}), timeout=8))
+        return str(ans.get("error") or "")[:120] if isinstance(ans, dict) else ""
+    except Exception as e:
+        return "the TV app did not answer (%s)" % str(e)[:80]
+
+
+def area_switch_state(sender, areas, box_areas=()):
+    """For the page: can the sender be told to change its area now, and why not; each area with its number of lights
+    where the Sync Box told it."""
+    lights = {a.get("name"): a.get("lights") for a in box_areas or () if isinstance(a, dict)}
+    kind = sender.get("kind") if sender.get("streaming") else None
+    why = "" if kind in ("syncbox", "tv") else ("nobody is streaming now" if kind is None else "this sender cannot be told to change its area")
+    return {"can": not why, "why": why, "sender": kind, "area": sender.get("area") if kind else None,
+            "areas": [{"name": a, "lights": lights.get(a)} for a in areas]}
+
+
+def switch_area(name):
+    """PUT /box {"area": name}: the current sender streams to that area -> the refusal or None. The profiles follow
+    by themselves, once the stream arrives in the new area (area_loop)."""
+    if area_name(name) is None:
+        return "area: the name of an entertainment area"
+    s = MEASURE.sender()
+    kind = s.get("kind") if s.get("streaming") else None
+    if kind is None:
+        return "area: nobody is streaming now, so there is no sender to tell"
+    if s.get("area") == name:
+        return None
+    if kind == "syncbox":
+        return ("area: " + e) if (e := SYNCBOX.set_area(name)) else None
+    if kind == "tv":
+        return ("area: " + e) if (e := tv_set_area(name)) else None
+    return "area: this sender cannot be told to change its area"
+
+
+def area_follow(box, now=None):
+    """The profiles' area in use = the area the stream goes to now (no stream: it stays). -> True when it changed."""
+    d, _age = MEASURE._read(MEASURE.frame or FRAME_FILE, time.time() if now is None else now)   # not sender(): that counts frames
+    return box.profiles.set_area(d.get("area")) if d else False
+
+
+def area_loop(box, every=1.0):
+    while True:
+        try:   # one look at where the stream goes
+            area_follow(box)
+        except Exception as e:   # never a dead thread: the area in use just stays
+            print("area follow: " + str(e)[:120], file=sys.stderr, flush=True)
+        time.sleep(every)
 
 
 def load_saved(box, box_file, types_file, today_file, profiles_file):
@@ -482,6 +689,11 @@ class Box:
             rec = body.pop("record")
             if not isinstance(rec, bool):
                 return "record: true or false"
+        if isinstance(body, dict) and "area" in body:   # 2026-12-19: tell the sender to stream to another area
+            body = dict(body)
+            err = switch_area(body.pop("area"))
+            if err:
+                return err   # the sender was not told: nothing else of this request is done
         if isinstance(body, dict) and "profile" in body:   # 2026-12-19: one change to a type's saved profiles
             body = dict(body)
             err = self.profiles.op(body.pop("profile"))
@@ -560,7 +772,7 @@ class Box:
             today = {t: dict(v, on=True) for t, v in self.types.today.items()}
             terr = self.types.error
         return {"params": params, "types": types, "typesToday": today, "typesError": terr, "syncbox": SYNCBOX.snapshot(),
-                "profiles": self.profiles.state(), "profilesError": self.profiles.error,
+                "profiles": self.profiles.state(), "profilesError": self.profiles.error, "areas": self.profiles.areas(),
                 "status": {"streaming": any(r["streaming"] for r in rows),
                            "costUs": {"avg": round(self.cost_avg_us, 1), "max": round(self.cost_max_us, 1)},
                            "frames": self.frames, "error": self.saved_error,
@@ -613,6 +825,7 @@ class SyncBox:
         except Exception as e:   # the box is off, busy or unreachable: keep the last values, say why
             return {"ok": False, "error": str(e)[:120], "at": time.time()}
         h, e, dev = d.get("hdmi") or {}, d.get("execution") or {}, d.get("device") or {}
+        groups = (d.get("hue") or {}).get("groups")
         src = e.get("hdmiSource", "")
         spec = h.get("contentSpecs", "")
         return {"ok": True, "error": "", "at": time.time(),
@@ -622,11 +835,48 @@ class SyncBox:
                 "videoSyncSupported": h.get("videoSyncSupported"), "syncActive": e.get("syncActive"),
                 "mode": e.get("mode", ""), "intensity": (e.get(e.get("mode", "")) or {}).get("intensity", ""),
                 "brightness": e.get("brightness"), "hdmiActive": e.get("hdmiActive"),
-                "name": dev.get("name", ""), "firmware": dev.get("firmwareVersion", "")}
+                "name": dev.get("name", ""), "firmware": dev.get("firmwareVersion", ""),
+                # the bridge's entertainment areas as the box lists them (2026-12-19: the area sheet shows the lights)
+                "areas": [{"name": g.get("name", ""), "lights": g.get("numLights")}
+                          for g in (groups.values() if isinstance(groups, dict) else []) if isinstance(g, dict)]}
 
     def snapshot(self):
         with self.lock:
             return dict(self.info)
+
+    def call(self, method, path, body=None):
+        """One call to the box's local API -> (the answer's object or None, what went wrong or "")."""
+        t = self.token()
+        if not t:
+            return None, "no Sync Box token on the Pi"
+        try:   # one request to the box
+            req = urllib.request.Request(self.url + path, method=method, headers={"Authorization": "Bearer " + t},
+                                         data=None if body is None else json.dumps(body).encode())
+            if body is not None:
+                req.add_header("Content-Type", "application/json")
+            raw = urllib.request.urlopen(req, timeout=6, context=self._ctx).read()
+            return (json.loads(raw) if raw.strip() else {}), ""
+        except Exception as e:
+            return None, str(e)[:120]
+
+    def set_area(self, name):
+        """The box streams to the entertainment area with this name (its own list, GET /hue) -> the refusal or "".
+        Owner 2026-12-19: this one change may be written to the box (a short cut of the light is fine)."""
+        hue, err = self.call("GET", "/hue")
+        if err or not isinstance(hue, dict):
+            return "the Sync Box did not answer (%s)" % (err or "no list of areas")
+        groups = hue.get("groups") if isinstance(hue.get("groups"), dict) else {}
+        gid = next((g for g, v in groups.items() if isinstance(v, dict) and v.get("name") == name), None)
+        if gid is None:
+            return "the Sync Box has no area with that name"
+        if hue.get("groupId") == gid:
+            return ""
+        _d, err = self.call("PUT", "/execution", {"hueTarget": gid})
+        if err:   # firmware before the area moved to "execution"
+            _d, err2 = self.call("PUT", "/hue", {"groupId": gid})
+            if err2:
+                return "the Sync Box refused the area (%s)" % err
+        return ""
 
     def loop(self):
         while True:
@@ -809,6 +1059,7 @@ STRIPS = [
 TV_SPEC = {"spec": None, "version": None, "at": None, "key": None}   # "at": time.monotonic() of the TV app's last good answer
 TV_SPEC_HOLD_S = 6.0   # the TV app's spec is dropped this long after its last good answer
 TV_SPEC_URL = "http://%s:8099/api/colour-pipeline" % TV_IP
+TV_APP_URL = "http://%s:8099" % TV_IP   # the TV app's own page server (state, actions)
 
 
 def _volatile(key):
@@ -1588,6 +1839,7 @@ def make_box_handler(box, strips, token):
             st["apl"] = LIFT_FOLLOW.status()
             st["boardPct"] = BOARD_BRI["pct"]
             st["sender"] = MEASURE.sender()     # 2026-12-19: who streams, into which area
+            st["areaSwitch"] = area_switch_state(st["sender"], st["areas"]["list"], st["syncbox"].get("areas"))
             st["measure"] = MEASURE.on          # the switch "Measure the Philips lights" (off at every start)
             st["philips"] = MEASURE.philips()   # None while the switch is off
             return st
@@ -1659,6 +1911,7 @@ if __name__ == "__main__":
     threading.Thread(target=tv_spec_loop, daemon=True).start()
     threading.Thread(target=board_bri_loop, daemon=True).start()
     threading.Thread(target=LIFT_FOLLOW.loop, daemon=True).start()
+    threading.Thread(target=area_loop, args=(BOX,), daemon=True).start()
     try:
         start_box_server(BOX, STRIPS, read_token())
     except OSError as e:      # the port is taken: the strips still work, only the box params are out of reach

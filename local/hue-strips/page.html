@@ -104,7 +104,31 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
 .lean{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.lean[hidden]{display:none!important}
 .lean button,.cps button{height:48px;border-radius:12px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;min-width:0}
 .cps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cps button{background:var(--tile)}
-#tyReset{height:52px;border-radius:14px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:15px;font-weight:600;cursor:pointer}
+button.mini{font:inherit;color:var(--fg);text-align:left;border:2px solid var(--btnline);cursor:pointer;touch-action:manipulation;padding:8px}
+button.mini.can{background:var(--accbg);border-color:var(--acc)}button.mini.can span,button.mini.can #snAreaTap{color:var(--acc)}
+button.mini span{display:flex;justify-content:space-between;width:100%}
+#asMsg{background:var(--tile);border-radius:14px;padding:12px 14px;font-size:14px;color:var(--acc);overflow-wrap:anywhere}#asMsg.bad{color:#ff9aa5}#asMsg[hidden]{display:none}
+#asWrap{position:fixed;inset:0;z-index:20;background:rgba(5,6,10,.72);display:flex;flex-direction:column;justify-content:flex-end;align-items:center}#asWrap[hidden]{display:none}
+#asBox{width:100%;max-width:520px;max-height:100%;overflow-y:auto;box-sizing:border-box;background:var(--card);border-top:1px solid var(--btnline);border-radius:24px 24px 0 0;padding:18px 16px 28px;display:flex;flex-direction:column;gap:12px}
+#asBox>b{font-size:20px}#asList{display:flex;flex-direction:column;gap:8px}
+.ar{min-height:72px;border-radius:16px;padding:10px 14px;display:flex;align-items:center;gap:12px;text-align:left;background:var(--tile);border:2px solid var(--btnline);color:var(--fg);cursor:pointer;font:inherit}
+.ar[aria-pressed=true]{background:var(--accbg);border-color:var(--acc)}.ar>i{width:22px;height:22px;flex:none;border-radius:50%;border:2px solid #5b6278;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
+.ar[aria-pressed=true]>i{border-color:var(--acc)}.ar[aria-pressed=true]>i::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--acc)}
+.ar>span{flex:1;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}.ar b{font-size:16px}.ar small{font-size:12px;color:#a5abbc}.ar>em{font-style:normal;font-size:12px;font-weight:700;color:#f0b35a;flex:none}
+.warn{background:#2a2412;border-radius:12px;padding:10px 12px;font-size:13px;color:#f2d98a}
+.big{min-height:56px;border-radius:14px;border:0;background:var(--acc);color:#0b0d12;font-size:16px;font-weight:700;cursor:pointer;padding:6px 12px}.big:disabled{background:var(--card);border:1px solid var(--btnline);color:#8d93a5;cursor:default}
+.flt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.flt button{height:44px;border-radius:12px;font-size:13px;font-weight:700;padding:0 4px;background:var(--tile);border:2px solid var(--btnline);color:var(--fg);cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flt button[aria-pressed=true]{background:var(--accbg);border-color:var(--acc);color:var(--acc)}
+.cap{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.grp{display:flex;flex-direction:column;gap:6px}.grp>span{font-size:13px;font-weight:700;color:#c9cdd8;overflow-wrap:anywhere}
+.src{min-height:52px;border-radius:12px;padding:6px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:var(--tile);border:2px solid var(--btnline);color:var(--fg);cursor:pointer;font:inherit}
+.src[aria-pressed=true]{background:var(--accbg);border-color:var(--acc)}.src>span{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}.src b{font-size:15px}.src small{font-size:12px;color:#a5abbc}.src>em{font-style:normal;font-size:13px;font-weight:700;color:var(--acc)}
+#cpBox{background:var(--accbg);border:1px solid var(--acc);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px;font-size:14px;overflow-wrap:anywhere}
+#cpBox label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#a5abbc}#cpName{height:48px;border-radius:12px;border:1px solid var(--btnline);background:#0f1219;color:var(--fg);font-size:15px;font-weight:600;font-family:inherit;padding:0 12px;min-width:0}
+#cpDone{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--acc);overflow-wrap:anywhere}#cpDone button{flex:none;height:44px}
+.rsb{min-height:56px;border-radius:14px;border:1px solid var(--btnline);background:var(--btn);color:var(--fg);font-size:15px;font-weight:600;text-align:left;padding:8px 14px;display:flex;flex-direction:column;cursor:pointer;font-family:inherit}
+.rsb small{font-size:12px;font-weight:500;color:var(--mut)}.rsb:disabled{background:var(--card);color:#8d93a5;cursor:default}
+.hr{height:1px;background:var(--line)}
 #msg{font-size:13px;color:var(--mut);min-height:18px;text-align:center}
 #msg.bad{color:var(--bad)}
 </style></head><body>
@@ -126,10 +150,11 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
  </div>
  <div class="grid2">
   <div class="mini"><span>📡 Sender</span><b id="snWho">–</b><small id="snSub">–</small></div>
-  <div class="mini"><span>🗺️ Area</span><b id="snArea">–</b><small id="snAreaSub">–</small></div>
+  <button type="button" class="mini" id="snAreaBtn" aria-haspopup="dialog"><span>🗺️ Area <i aria-hidden="true">▾</i></span><b id="snArea">–</b><small id="snAreaSub">–</small><small id="snAreaTap">–</small></button>
   <div class="mini"><span>🎨 TV colour settings</span><b id="snCol">–</b><small id="snColSub">–</small></div>
   <div class="mini"><span>☀️ Brightness</span><b id="snBri">–</b><small id="snBriSub">–</small></div>
  </div>
+ <div id="asMsg" role="status" hidden></div>
  <div style="display:flex;flex-direction:column;gap:6px">
   <span class="lbl">From the box</span><div class="sws" id="before" aria-hidden="true"></div>
   <span class="lbl">To the lights</span><div class="sws" id="after" aria-hidden="true"></div>
@@ -205,9 +230,17 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
 <section class="sec" aria-label="Copy and reset">
  <button type="button" class="sech" data-sec="R" aria-expanded="false" aria-controls="bodyR"><span><b>Copy and reset</b><small id="sumR">–</small></span><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></button>
  <div class="secb" id="bodyR" hidden>
-  <span class="sub" style="color:#a5abbc">Copy the values from</span>
-  <div class="cps" id="cps"></div>
-  <button type="button" id="tyReset">Reset</button>
+  <span class="cap">📋 Take settings from</span>
+  <span class="sub" style="color:#a5abbc">Pick the area and signal, then tap a profile. It becomes a new profile here; the one you have stays.</span>
+  <span class="sub">🗺️ Area</span>
+  <div class="flt" id="cfA"></div>
+  <span class="sub">📺 Signal</span>
+  <div class="flt" id="cfT"></div>
+  <div class="secb" id="cpList"></div>
+  <div class="hr"></div>
+  <span class="cap" id="rsT">↺ Reset</span>
+  <button type="button" class="rsb" id="rsBack">↺ Back to the saved profile<small id="rsBackSub">Drops the changes not saved yet</small></button>
+  <button type="button" class="rsb" id="rsNeutral">⊘ Neutral values<small>Every setting at “no change”; saved profiles stay</small></button>
  </div>
 </section>
 
@@ -250,6 +283,14 @@ button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align
 </section>
 <div id="msg" role="status"></div>
 </main>
+<div id="asWrap" hidden><div id="asBox" role="dialog" aria-modal="true" aria-label="Entertainment area">
+ <b>🗺️ Entertainment area</b>
+ <span class="sub" id="asSub" style="color:#a5abbc">–</span>
+ <div id="asList"></div>
+ <div class="warn">⚠️ The light cuts for a few seconds while it changes. The other area goes dark.</div>
+ <button type="button" class="big" id="asGo">–</button>
+ <button type="button" class="wide" id="asCancel">Cancel</button>
+</div></div>
 <script>
 const tok='__BOX_TOKEN__';
 const NAMES={sdr:'SDR',hdr10:'HDR10',hlg:'HLG',hdr10plus:'HDR10+',hdrxbox:'HDR xbox'};
@@ -264,7 +305,7 @@ const DIM={lift:['Lift dim colours','Lower = brighter',3,30,100,100,v=>String(v)
 const STEP={};Object.keys(WHOLE).forEach(k=>STEP[k]=WHOLE[k]);Object.keys(DIM).forEach(k=>STEP[k]=DIM[k]);COL.forEach(c=>STEP[c[0]]=[c[1],'',10,0,300,100,pc]);LIGHTS.forEach(l=>STEP['b_'+l[0]]=[l[1],'',10,0,200,100,pc]);
 const $=id=>document.getElementById(id);
 let P=null,busy=false,timer=null,showNums=false,numsText='';
-let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={P:true},pfMenu=null,pfCopy=false,pfKey='',tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cpsFor=null;
+let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={P:true},pfMenu=null,pfCopy=false,pfKey='',tyMsg='Every change is saved by itself',tyBad=false,sending=false,pv=null,cf={a:'',t:null,pick:null},cpKey='',cpUndo=null,asOpen=false,asPick=null,asKey='',asWait=null,areaWas=null;
 const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="${d}"/></svg>`,MINUS=ic('M5 12h14'),PLUS=ic('M5 12h14M12 5v14');
 
 const stepRow=(k,cls)=>{const S=STEP[k];return `<button class="rs" type="button" id="r-${k}" data-reset="${k}" hidden aria-label="${S[0]} back to default" title="Back to default">↺</button><button class="pm s" type="button" data-k="${k}" data-d="-1" aria-label="${S[0]} less">${MINUS}</button><span class="val${cls||''}" id="v-${k}">–</span><button class="pm s" type="button" data-k="${k}" data-d="1" aria-label="${S[0]} more">${PLUS}</button>`};
@@ -322,17 +363,16 @@ function draw(){if(!T||!sel)return;const p=T[sel],live=P&&P.tvgate,known=P&&P.tv
  $('sumD').textContent=[p.lift<100?'Lifted '+p.lift:'No lift'].concat(p.apl?['Follows the TV '+p.apl+' %']:[]).concat(p.dark?['Faint light off '+p.dark]:[]).join(', ');
  $('dimNote').textContent=M.follow.dead?'The TV\'s level is not being read now, so the fixed lift number is used until it comes back.':M.lift.dead?'While Follow the TV picture is on, the TV\'s level sets the lift. Set it to Off to use the number above.':p.lift<100?'Example at '+p.lift+': a dim 64 goes out as about '+Math.round(255*Math.pow(64/255,p.lift/100))+'. Full white stays 255.':'At 100 dim colours go out as sent.';
  $('sumL').textContent='Philips lights · '+(chL.length?chL.join(', '):'No change');
- $('sumR').textContent='From another type, or back to today';
+ $('sumR').textContent=P&&P.areas?'For '+NAMES[sel]+' · '+P.areas.inUse+' (open now)':'–';
  drawPf();
  ['P','C','W','D','L','R'].forEach(k=>{const o=!!secs[k],h=document.querySelector('[data-sec="'+k+'"]');$('body'+k).hidden=!o;h.setAttribute('aria-expanded',o);h.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')});
- if(cpsFor!==sel){cpsFor=sel;$('cps').innerHTML=Object.keys(NAMES).filter(k=>k!==sel).map(k=>`<button type="button" data-copy="${k}">${NAMES[k]}</button>`).join('')}
- $('tyReset').textContent='Reset '+NAMES[sel];$('undo').disabled=!hist.length;
+ drawCp();$('undo').disabled=!hist.length;
  drawPv()}
 // ---- profiles: each type's saved sets of values (PUT /box {"profile": {type, op, name, to, toType}})
 const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const when=t=>{const d=new Date(t*1000),z=n=>String(n).padStart(2,'0');return d.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]+' '+z(d.getHours())+':'+z(d.getMinutes())};
 function drawPf(){const q=P&&P.profiles&&P.profiles[sel];if(!q)return;const ch=q.changed.length,names=q.changed.map(k=>STEP[k]?STEP[k][0]:k==='keepWhite'?'Keep white':k.indexOf('l_')===0?'Lean':k);
- $('pfT').textContent='Profiles for '+NAMES[sel];$('sumP').textContent='Using '+q.active+(ch?' · '+ch+' change'+(ch>1?'s':'')+' not saved':' · saved');
+ $('pfT').textContent='Profiles for '+NAMES[sel]+(P.areas?' · '+P.areas.inUse:'');$('sumP').textContent='Using '+q.active+(ch?' · '+ch+' change'+(ch>1?'s':'')+' not saved':' · saved');
  $('pfBack').hidden=!ch;$('pfNew').disabled=q.list.length>=12;$('pfNew').textContent=q.list.length>=12?'✖ 12 profiles is the most for one type':'＋ New profile from the current values';
  if(pfMenu!==null&&!q.list.some(r=>r.name===pfMenu)){pfMenu=null;pfCopy=false}
  const key=JSON.stringify([sel,q,pfMenu,pfCopy]);if(key===pfKey)return;pfKey=key;
@@ -344,7 +384,75 @@ function drawPf(){const q=P&&P.profiles&&P.profiles[sel];if(!q)return;const ch=q
   return `<div class="pf${use?' use':''}${use&&ch?' chd':''}"><div><button type="button" class="pu" data-puse="${n}" aria-pressed="${use}"><i aria-hidden="true"></i><span><b>${n}</b><small>${sub}</small></span></button>${save}<button type="button" class="pb m" data-pmenu="${n}" aria-expanded="${pfMenu===r.name}" aria-label="More for profile ${n}">⋯</button></div>${menu}</div>`}).join('')}
 async function pf(op,msg){for(let i=0;i<60&&(dirty||sending);i++)await new Promise(r=>setTimeout(r,50));
  if(dirty||sending||busy){tySay('Still saving the last change. Try again',true);return}
- busy=true;try{const j=await api({profile:Object.assign({type:sel},op)});if(op.op==='use'||op.op==='revert')hist=[];busy=false;pfKey='';show(j);tySay(msg)}catch(e){busy=false;tySay('Not done: '+e.message,true)}}
+ busy=true;try{const j=await api({profile:Object.assign({type:sel},op)});if(op.op==='use'||op.op==='revert')hist=[];busy=false;pfKey='';show(j);tySay(msg);return true}catch(e){busy=false;tySay('Not done: '+e.message,true)}}
+// ---- copy and reset (owner 2026-12-19): a profile of any area and signal becomes a NEW profile of the one open now
+// (the area in use + the type shown) and is used at once; the profile in use before stays in the list. Undo puts it back.
+const cut=n=>n.length>24?n.slice(0,24).trim():n,plural=n=>n+' change'+(n>1?'s':'');
+function drawCp(){const A=P&&P.areas,q=P&&P.profiles&&P.profiles[sel];if(!A||!q)return;const here=A.inUse,ft=cf.t||sel,ch=q.changed.length,full=q.list.length>=12;
+ $('rsT').textContent='↺ Reset '+NAMES[sel]+' · '+here;$('rsBack').disabled=!ch;
+ $('rsBackSub').textContent=ch?'Drops the '+plural(ch)+' not saved yet':'✖ Nothing to drop: profile '+q.active+' is as saved';
+ if(cf.a&&A.list.indexOf(cf.a)<0)cf.a='';
+ if(cf.pick){const one=A.profiles[cf.pick[0]]&&A.profiles[cf.pick[0]][cf.pick[1]];if(!one||!one.list.some(r=>r.name===cf.pick[2])||(cf.pick[0]===here&&cf.pick[1]===sel&&cf.pick[2]===q.active))cf.pick=null}
+ if(cpUndo&&(cpUndo.sel!==sel||cpUndo.area!==here||cpUndo.name!==q.active||!q.list.some(r=>r.name===cpUndo.prev)))cpUndo=null;
+ const key=JSON.stringify([sel,here,A.list,A.list.map(a=>Object.keys(NAMES).map(t=>A.profiles[a][t]?[A.profiles[a][t].active,A.profiles[a][t].list.map(r=>r.name)]:0)),cf,cpUndo,full]);if(key===cpKey)return;cpKey=key;
+ $('cfA').innerHTML=[''].concat(A.list).map(a=>`<button type="button" data-cfa="${esc(a)}" aria-pressed="${cf.a===a}">${a?esc(a):'All'}</button>`).join('');
+ $('cfT').innerHTML=['all'].concat(Object.keys(NAMES)).map(t=>`<button type="button" data-cft="${t}" aria-pressed="${ft===t}">${t==='all'?'All':NAMES[t]}</button>`).join('');
+ const groups=A.list.filter(a=>!cf.a||a===cf.a).map(a=>[a,Object.keys(NAMES).filter(t=>(ft==='all'||t===ft)&&A.profiles[a][t]).map(t=>A.profiles[a][t].list.filter(r=>!(a===here&&t===sel&&r.name===q.active)).map(r=>{
+   const on=!!cf.pick&&cf.pick[0]===a&&cf.pick[1]===t&&cf.pick[2]===r.name;
+   return `<button type="button" class="src" data-cpa="${esc(a)}" data-cpt="${t}" data-cpn="${esc(r.name)}" aria-pressed="${on}"><span><b>${NAMES[t]}</b><small>profile ${esc(r.name)}${A.profiles[a][t].active===r.name?' · in use there':''}</small></span><em>${on?'✓':''}</em></button>`}).join('')).join('')]).filter(g=>g[1]);
+ let h=groups.length?groups.map(g=>`<div class="grp"><span>🗺️ ${esc(g[0])}</span>${g[1]}</div>`).join(''):`<span class="sub" style="color:#a5abbc;text-align:center;padding:8px">No other profile matches these filters.</span>`;
+ if(cf.pick){const [a,t,n]=cf.pick;h+=`<div id="cpBox"><span>Copy <b>${NAMES[t]} · ${esc(a)} · ${esc(n)}</b> into <b>${NAMES[sel]} · ${esc(here)}</b></span>
+   <label>Name of the new profile<input id="cpName" maxlength="24" autocomplete="off" value="${esc(cut(NAMES[t]+' '+n))}"></label>
+   <span class="sub" style="color:#a5abbc">It is used at once, so you see it on the lights. Profile “${esc(q.active)}” stays in the list.</span>
+   <button type="button" class="big" id="cpGo"${full?' disabled':''}>${full?'✖ 12 profiles is the most for one type':'Copy here'}</button></div>`}
+ if(cpUndo)h+=`<div id="cpDone" role="status"><span>✓ New profile “${esc(cpUndo.name)}” made from ${esc(cpUndo.from)} and in use.</span><button type="button" class="pb" id="cpUndoB">Undo</button></div>`;
+ $('cpList').innerHTML=h}
+async function cpCopy(){const q=P.profiles[sel],[a,t,n]=cf.pick,ch=q.changed.length,nm=($('cpName').value||'').trim();
+ if(ch&&!confirm('Profile '+q.active+' has '+plural(ch)+' not saved. Copy and use the new profile now? Undo brings them back.'))return;
+ const u={sel:sel,area:P.areas.inUse,prev:q.active,vals:ch?Object.assign({},T[sel]):null,from:NAMES[t]+' · '+a+' · '+n};
+ if(await pf(Object.assign({op:'copy',name:n,toType:sel,toArea:u.area,use:true},nm?{as:nm}:{},{type:t,area:a}),'Copied '+u.from+' here; the new profile is in use')){
+  u.name=P.profiles[sel].active;cpUndo=u;cf.pick=null;hist=[];cpKey='';draw()}}
+async function cpBack(){const u=cpUndo;if(!u)return;for(let i=0;i<60&&(dirty||sending);i++)await new Promise(r=>setTimeout(r,50));
+ if(dirty||sending||busy){tySay('Still saving the last change. Try again',true);return}
+ busy=true;try{await api(Object.assign({profile:{type:u.sel,op:'use',name:u.prev}},u.vals?{types:{[u.sel]:u.vals}}:{}));
+  const j=await api({profile:{type:u.sel,op:'delete',name:u.name}});cpUndo=null;hist=[];busy=false;pfKey='';cpKey='';show(j);tySay('Undone: profile '+u.prev+' is in use again')}
+ catch(e){busy=false;cpKey='';tySay('Not undone: '+e.message,true);load()}}
+function cpClick(b,d){const q=P&&P.profiles&&P.profiles[sel];if(!q||!P.areas)return false;const ch=q.changed.length;
+ if(d.cfa!==undefined){cf.a=d.cfa;cf.pick=null;draw()}
+ else if(d.cft!==undefined){cf.t=d.cft;cf.pick=null;draw()}
+ else if(d.cpn!==undefined){cf.pick=[d.cpa,d.cpt,d.cpn];cpUndo=null;draw();const c=$('cpBox');if(c&&c.scrollIntoView)c.scrollIntoView({block:'nearest'})}
+ else if(b.id==='cpGo'){if(cf.pick)cpCopy()}
+ else if(b.id==='cpUndoB')cpBack();
+ else if(b.id==='rsBack'){if(!ch||!confirm('Drop the '+plural(ch)+' and go back to profile '+q.active+' as saved?'))return true;pf({op:'revert'},'Back to profile '+q.active+' as saved')}
+ else if(b.id==='rsNeutral'){if(!confirm('Set every setting of '+NAMES[sel]+' · '+P.areas.inUse+' to “no change”? The lights change at once. Saved profiles stay.'))return true;
+  const old=[sel,Object.assign({},T[sel])];pf({op:'reset',neutral:true},NAMES[sel]+' is at neutral values; the saved profiles are untouched').then(ok=>{if(ok){hist=hist.slice(-29).concat([old]);draw()}})}
+ else return false;return true}
+// ---- the entertainment area (owner 2026-12-19): the sender is told to send to another area (PUT /box {"area": name});
+// each area keeps its own profiles, and the service loads them when the stream arrives there.
+function drawAs(){const S=P&&P.areaSwitch,A=P&&P.areas,sn=P.sender||{},t=$('snAreaBtn');if(!S||!A)return;const now=S.area||A.inUse,live=!!S.area;
+ t.className='mini'+(S.can?' can':'');$('snAreaTap').textContent=S.can?'Tap to change':'✖ Cannot change: '+S.why;
+ const m=$('asMsg');if(asWait&&asWait.to){const w=asWait;if(sn.streaming&&sn.area===w.to&&A.inUse===w.to){const k=P.tvgate&&A.profiles[w.to][P.tvgate]?P.tvgate:sel,one=k&&A.profiles[w.to][k];
+    asWait={msg:'✓ Now sending to '+w.to+'.'+(one?' Its profile “'+one.active+'” is in use for '+NAMES[k]+'.':'')}}
+   else if(Date.now()>w.until)asWait={msg:'✖ The sender was told, but no stream has arrived in '+w.to+' yet.',bad:true}}
+ m.hidden=!asWait;if(asWait){m.textContent=asWait.msg;m.className=asWait.bad?'bad':''}
+ $('asWrap').hidden=!asOpen;if(!asOpen)return;
+ if(asPick===null||!S.areas.some(a=>a.name===asPick))asPick=now;
+ const k=P.tvgate&&NAMES[P.tvgate]?P.tvgate:sel,diff=asPick!==now,key=JSON.stringify([S,A.inUse,asPick,k,A.list.map(a=>A.profiles[a][k]&&A.profiles[a][k].active)]);if(key===asKey)return;asKey=key;
+ $('asSub').textContent=S.sender?'The '+(WHO[S.sender]||'sender')+' sends to one area at a time. Each area keeps its own profiles.':'Each area keeps its own profiles.';
+ $('asList').innerHTML=S.areas.map(a=>{const one=A.profiles[a.name]&&A.profiles[a.name][k];
+  return `<button type="button" class="ar" data-as="${esc(a.name)}" aria-pressed="${asPick===a.name}"><i aria-hidden="true"></i><span><b>${esc(a.name)}</b><small>${a.lights==null?'Lights not known':a.lights+' light'+(a.lights===1?'':'s')}${one?' · profile “'+esc(one.active)+'” for '+NAMES[k]:''}</small></span><em>${a.name===now?(live?'IN USE':'LAST USED'):''}</em></button>`}).join('');
+ const g=$('asGo');g.disabled=!S.can||!diff;g.textContent=!S.can?'✖ Cannot change: '+S.why:diff?'Switch to '+asPick:'Already in use'}
+async function asSwitch(){const S=P.areaSwitch,to=asPick;if(!S.can||!to||to===(S.area||P.areas.inUse))return;
+ if(busy||dirty||sending){asWait={msg:'✖ Still saving the last change. Try again.',bad:true};asOpen=false;drawAs();return}
+ asOpen=false;asWait={msg:'Telling the '+(WHO[S.sender]||'sender')+' to send to '+to+'…'};drawAs();busy=true;
+ try{const j=await api({area:to});busy=false;asWait={to:to,until:Date.now()+30000,msg:'Waiting for the stream in '+to+'…'};show(j)}
+ catch(e){busy=false;asWait={msg:'✖ Not changed: '+e.message,bad:true};drawAs()}}
+function asClick(b,d){if(b.id==='snAreaBtn'){asOpen=true;asPick=null;asKey='';if(asWait&&!asWait.to)asWait=null;drawAs()}
+ else if(b.id==='asCancel'){asOpen=false;drawAs()}
+ else if(d.as!==undefined){asPick=d.as;drawAs()}
+ else if(b.id==='asGo')asSwitch();
+ else return false;return true}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&asOpen){asOpen=false;drawAs()}});
 function pfClick(b,d){const q=P&&P.profiles&&P.profiles[sel];if(!q)return true;const ch=q.changed.length;
  if(d.puse!==undefined){if(d.puse===q.active)return true;if(ch&&!confirm('Profile '+q.active+' has '+ch+' change'+(ch>1?'s':'')+' not saved. Use '+d.puse+' and drop them?'))return true;pf({op:'use',name:d.puse},'Using profile '+d.puse+' for '+NAMES[sel])}
  else if(d.psave!==undefined){if(d.psave!==q.active&&!confirm('Replace profile '+d.psave+' with the values on the lights now?'))return true;pf({op:'save',name:d.psave},'Saved in profile '+d.psave)}
@@ -362,18 +470,16 @@ function drawPv(){const v=pv&&pv.type===sel?pv:null,sd=v&&v.sides;
  else if(!v.live){const a=v.ageS||0;n.hidden=false;n.textContent='Sync is not running: the last picture, '+(a<90?Math.round(a)+' s':a<5400?Math.round(a/60)+' min':Math.round(a/3600)+' h')+' old'}else n.hidden=true;
  if(v&&v.samples)v.samples.forEach(x=>{const b=$('cb-'+x.name),a=$('ca-'+x.name);if(b){b.style.background=css(x.box);a.style.background=css(x.lights)}})}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P)return;const d=b.dataset;
- if(pfClick(b,d))return;
- if(d.ty){if(T&&T[d.ty]&&d.ty!==sel){sel=d.ty;openCol=null;pfMenu=null;pfCopy=false;draw();load()}}
+ if(asClick(b,d)||cpClick(b,d)||pfClick(b,d))return;
+ if(d.ty){if(T&&T[d.ty]&&d.ty!==sel){sel=d.ty;openCol=null;pfMenu=null;pfCopy=false;cf={a:'',t:null,pick:null};cpUndo=null;draw();load()}}
  else if(d.sec){secs[d.sec]=!secs[d.sec];draw()}
  else if(d.tsec){const o=$('bodyT').hidden;$('bodyT').hidden=!o;b.setAttribute('aria-expanded',o);b.querySelector('path').setAttribute('d',o?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}
  else if(d.open){openCol=openCol===d.open?null:d.open;draw()}
  else if(d.k){if(!T)return;const S=STEP[d.k],v=clamp(T[sel][d.k]+(+d.d)*S[2],S[3],S[4]);if(v!==T[sel][d.k])setTy(sel,{[d.k]:v})}
  else if(d.reset){if(!T)return;const k=d.reset,S=STEP[k],q={[k]:S[5]};if(('l_'+k) in T[sel])q['l_'+k]=0;setTy(sel,q,S[0]+' is back to default for '+NAMES[sel])}
  else if(d.lean){if(!T)return;const k='l_'+d.lean,v=clamp(T[sel][k]+(+d.d),-30,30);if(v!==T[sel][k])setTy(sel,{[k]:v})}
- else if(d.copy){if(T&&T[d.copy])setTy(sel,Object.assign({},T[d.copy]),'Copied '+NAMES[d.copy]+' into '+NAMES[sel])}
  else if(b.id==='tyOn'){if(T)setTy(sel,{on:!T[sel].on})}
  else if(b.id==='kw'){if(T)setTy(sel,{keepWhite:!T[sel].keepWhite})}
- else if(b.id==='tyReset'){if(T&&TODAY&&TODAY[sel])setTy(sel,Object.assign({},TODAY[sel]),NAMES[sel]+" is back to today's values")}
  else if(b.id==='undo'){const x=hist.pop();if(x&&T){sel=x[0];openCol=null;setTy(x[0],x[1],'Last change undone',true)}}
  else if(b.id==='briTile')put({briSync:!P.params.briSync});
  else if(b.id==='rec')put({record:!P.status.record.on});
@@ -398,7 +504,7 @@ function copyNums(){const t=numsText;const done=()=>say('Copied');
  const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();ok?done():say('Not copied: select the numbers by hand',true)}
 const WHO={syncbox:'Sync Box',tv:'TV app'};
 function sws(cs){return (cs||[]).map(c=>`<span style="background:rgb(${c[0]},${c[1]},${c[2]})"></span>`).join('')}
-function show(j){P=j;const p=j.params,s=j.syncbox||{},st=j.status||{};
+function show(j){P=j;if(j.areas&&areaWas!==j.areas.inUse){if(areaWas!==null){hist=[];cpUndo=null;pfKey='';cpKey=''}areaWas=j.areas.inUse}const p=j.params,s=j.syncbox||{},st=j.status||{};
  if(j.types&&!dirty&&!sending){T=j.types;TODAY=j.typesToday||null}
  if(!sel&&T){sel=T[j.tvgate]?j.tvgate:'sdr';setTimeout(load,0)}
  if(j.preview&&j.preview.type===sel)pv=j.preview;
@@ -425,7 +531,7 @@ $('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
  {const sn=j.sender||{},on=!!sn.streaming;
   $('snWho').textContent=on?(WHO[sn.kind]||sn.owner||'Other'):'Nobody';
   $('snSub').textContent=on?(sn.ip||'address not known')+' · '+(sn.fps?sn.fps+' frames a second':'counting…'):'no stream now';
-  $('snArea').textContent=on?(sn.area||'–'):'–';
+  $('snArea').textContent=on?(sn.area||'–'):'–';drawAs();
   $('snAreaSub').textContent=on?sn.points+' points · '+((st.strips||[]).some(x=>x.streaming)?'to our boards':sn.forward?'to the Hue Bridge Pro':'no light takes it'):'no stream now';
   $('snCol').textContent=!j.tvtype?'TV app silent':TS?'Applied here':'Off · as sent';
   $('snColSub').textContent=!j.tvtype?'colours go out as sent':(j.tvtype==='unknown'?'type unknown · ':'')+(NAMES[j.tvgate]||'–');

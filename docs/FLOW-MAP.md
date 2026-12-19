@@ -10,7 +10,7 @@ python3 tools/flow/flowmap.py update    # mechanical update: line numbers, skele
 ```
 
 <!-- TOTALS:START -->
-**Last clean pass 2026-12-19 08:09:51 +0300:** 24 paths, 15 gate tests, 4 combination flows, 6 UI rules, 6 bugs remembered (0 regression tests) · lines 1138/1634 (69.6%) · branches 394/590 (66.8%) · 0 justified, 0 unjustified.
+**Last clean pass 2026-12-19 10:32:24 +0300:** 45 paths, 32 gate tests, 5 combination flows, 10 UI rules, 6 bugs remembered (0 regression tests) · lines 1350/1824 (74.0%) · branches 473/668 (70.8%) · 2 justified, 0 unjustified.
 <!-- TOTALS:END -->
 
 ## Areas
@@ -19,6 +19,7 @@ python3 tools/flow/flowmap.py update    # mechanical update: line numbers, skele
 |---|---|---|---|---|
 | profiles | P-PROF | [profiles.md](flow-map/profiles.md) | tests/test_hue_strips_profiles.py | class Profiles, Box.put profile branch |
 | deps | G-DEP | [deps.md](flow-map/deps.md) | tests/test_hue_strips_marks.py | settings that cancel each other; page marks() |
+| areas | P-AREA, P-SW | [areas.md](flow-map/areas.md) | tests/test_hue_strips_areas.py | profiles for each area, the area in use follows the stream, the area switch command |
 
 ## Entry points
 

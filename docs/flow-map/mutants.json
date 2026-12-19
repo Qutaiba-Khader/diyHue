@@ -150,5 +150,119 @@
   "file": "local/hue-strips/page.html",
   "find": "n=esc(r.name)",
   "replace": "n=r.name"
+ },
+ {
+  "id": "G-AREA-unknown",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if not isinstance(area, str) or area not in self.all:\n                return \"profile.area",
+  "replace": "if not isinstance(area, str):\n                return \"profile.area"
+ },
+ {
+  "id": "G-AREA-copy-target",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if \"toType\" not in body and \"toArea\" not in body:",
+  "replace": "if False:"
+ },
+ {
+  "id": "G-AREA-max",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "                if len(self.all) >= AREA_MAX:\n                    return False",
+  "replace": ""
+ },
+ {
+  "id": "G-AREA-nostream",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "return box.profiles.set_area(d.get(\"area\")) if d else False",
+  "replace": "return box.profiles.set_area((d or {}).get(\"area\") or \"Esp32 strips\")"
+ },
+ {
+  "id": "P-AREA-04",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "return self._live()[t] if area == self.area else dict(self.all[area][t][\"work\"])",
+  "replace": "return self._live()[t]"
+ },
+ {
+  "id": "P-AREA-08",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "            for t, one in self.data.items():\n                one[\"work\"] = dict(live[t])",
+  "replace": "            for t, one in self.data.items():\n                one[\"work\"] = dict(one[\"list\"][0][\"values\"])"
+ },
+ {
+  "id": "P-AREA-06",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if body.get(\"use\") is True:",
+  "replace": "if body.get(\"use\") is not False:"
+ },
+ {
+  "id": "G-SW-same",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "    if s.get(\"area\") == name:\n        return None",
+  "replace": ""
+ },
+ {
+  "id": "G-SW-nostream",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "    if kind is None:\n        return \"area: nobody is streaming now, so there is no sender to tell\"",
+  "replace": "    if kind is None:\n        kind = \"syncbox\""
+ },
+ {
+  "id": "G-SW-box-there",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "        if hue.get(\"groupId\") == gid:\n            return \"\"",
+  "replace": ""
+ },
+ {
+  "id": "G-SW-box-area",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "        if gid is None:\n            return \"the Sync Box has no area with that name\"",
+  "replace": ""
+ },
+ {
+  "id": "P-SW-05",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "b = next((x for x in bridges if x.get(\"streaming\")), None)",
+  "replace": "b = next((x for x in bridges), None)"
+ },
+ {
+  "id": "P-SW-03",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "            err = switch_area(body.pop(\"area\"))\n            if err:\n                return err   # the sender was not told: nothing else of this request is done",
+  "replace": "            err = switch_area(body.pop(\"area\"))"
+ },
+ {
+  "id": "G-AREA-copy-as",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "                if want is None:\n                    return \"profile.as: 1 to %d letters\" % PROFILE_NAME_MAX",
+  "replace": "                if want is None:\n                    want = row[\"name\"]"
+ },
+ {
+  "id": "P-AREA-13",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "want = profile_name(body[\"as\"]) if \"as\" in body else row[\"name\"]",
+  "replace": "want = row[\"name\"]"
+ },
+ {
+  "id": "S-AREA-03",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "return box.profiles.set_area(d.get(\"area\")) if d else False",
+  "replace": "return box.profiles.set_area(d.get(\"area\")) if d else box.profiles.set_area(\"Esp32 strips\")"
+ },
+ {
+  "id": "S-AREA-01",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "            self.types.put({t: one.pop(\"work\") for t, one in new.items()})",
+  "replace": "            [one.pop(\"work\") for one in new.values()]"
+ },
+ {
+  "id": "U-AREA-01",
+  "file": "local/hue-strips/page.html",
+  "find": "toType:sel,toArea:u.area,use:true}",
+  "replace": "toType:t,toArea:a,use:true}"
+ },
+ {
+  "id": "U-AREA-04",
+  "file": "local/hue-strips/page.html",
+  "find": "g.disabled=!S.can||!diff;",
+  "replace": "g.disabled=!diff;"
  }
 ]

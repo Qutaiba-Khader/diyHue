@@ -142,3 +142,33 @@ Tests: tests/test_hue_strips_app_as_sent.py (5); test_hue_strips_old_keys.py fol
   `python3 tools/flow/flowmap.py check`. Needs a Python with `coverage` (here `/root/.cache/hue-strips-flow/venv`,
   set in `flowmap.json`) and Node for the page tests. Tests: `tests/test_hue_strips_profiles.py`,
   `tests/test_hue_strips_marks.py`.
+
+## hue-strips: profiles for each entertainment area, the area switch, copy-into-here (2026-12-19)
+
+Owner: "tie the profiles to the area"; "make the Entertainment area switchable, a short cut of the signal is fine";
+"copy a profile and put it on the current signal and area: it becomes a new profile for me".
+
+- R1. Profiles are kept for each entertainment area and content type. The area in use is the one the stream goes
+  to (`area_loop`, once a second, reads the area name from diyHue's frame file); its values in use are the live
+  ones (`colour-types.json`, unchanged), every other area's wait in the profiles file. File
+  `colour-profiles.json`: `{"types": the area in use, "area": its name, "others": {area: {type: {active, list,
+  work}}}}` - "types" is what the file held before, so the earlier code still reads it. First start on an older
+  file: its lists go to both first areas (`HUE_STRIPS_AREAS`, default "Philips,Esp32 strips"), the old file is
+  kept once as `colour-profiles.json.before-areas`, no live value changes. An area seen later starts as a copy
+  of the one in use (at most 8). The types' on/off switches, "Follows the boards" and "as sent" are not per area.
+- R2. `PUT /box {"profile": ...}` gains `area` (default: in use), copy gains `toArea`, `as` (the copy's name) and
+  `use: true` (the copy is the target's profile in use at once), and a new op `reset` (the values in use to
+  today's defaults, or with `neutral: true` to no effect at all; saved profiles untouched). `GET /box` adds
+  `areas` (in use, list, each area's profiles state and values) and `areaSwitch` (can, why, sender, areas with
+  the number of lights the Sync Box lists); `profiles` stays the area in use.
+- R3. `PUT /box {"area": name}` tells the sender to stream to that area: Sync Box `PUT /execution {"hueTarget":
+  id}` (id from its own `GET /hue`; older firmware `PUT /hue {"groupId"}`), TV app `POST /api/do
+  action=hue-area`. Refused when nobody streams, the sender is neither, or the area is unknown to it. The
+  profiles move only when the stream arrives in the new area. Owner approved this one write to the Sync Box.
+- R4. Page: the Area tile opens a sheet (areas, lights, IN USE, the warning that the light cuts, Switch / Cancel,
+  closed with its reason when it cannot be done); "Profiles for <type> · <area>"; "Copy and reset" = filters
+  (area, signal) over every profile of every area, tap one -> name -> "Copy here" makes a new profile in the open
+  (area, type) and uses it, with Undo; reset = back to the saved profile / neutral values. The old "copy the
+  values from another type" and "reset to today's values" buttons are gone (the design replaced them).
+- Tests: `tests/test_hue_strips_areas.py`, simulator `tests/hue_strips_sim.py` + `tests/test_hue_strips_sim.py`
+  (stand-in Sync Box, TV app and stream; never a real device). Map: `docs/flow-map/areas.md`.
