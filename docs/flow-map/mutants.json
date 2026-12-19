@@ -26,8 +26,8 @@
  {
   "id": "C-PROF-01",
   "file": "local/hue-strips/hue_strips.py",
-  "find": "diff = sorted(k for k in live[t] if live[t][k] != cur[\"values\"].get(k))",
-  "replace": "diff = sorted(k for k in live[t] if k != 'bri' and live[t][k] != cur[\"values\"].get(k))"
+  "find": "\"changed\": sorted(k for k in now if now[k] != cur[\"values\"].get(k)),",
+  "replace": "\"changed\": sorted(k for k in now if k != 'bri' and now[k] != cur[\"values\"].get(k)),"
  },
  {
   "id": "G-DEP-typeoff",
@@ -250,19 +250,55 @@
  {
   "id": "S-AREA-01",
   "file": "local/hue-strips/hue_strips.py",
-  "find": "            self.types.put({t: one.pop(\"work\") for t, one in new.items()})",
-  "replace": "            [one.pop(\"work\") for one in new.values()]"
+  "find": "            self.types.put({t: one.pop(\"work\") for t, one in new.items()})\n            self._save()",
+  "replace": "            [one.pop(\"work\") for one in new.values()]\n            self._save()"
  },
  {
   "id": "U-AREA-01",
   "file": "local/hue-strips/page.html",
-  "find": "toType:sel,toArea:u.area,use:true}",
-  "replace": "toType:t,toArea:a,use:true}"
+  "find": "toType:sel,toArea:u.area,use:true,as:nm}",
+  "replace": "toType:t,toArea:a,use:true,as:nm}"
  },
  {
   "id": "U-AREA-04",
   "file": "local/hue-strips/page.html",
   "find": "g.disabled=!S.can||!diff;",
   "replace": "g.disabled=!diff;"
+ },
+ {
+  "id": "G-AREA-for",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "if body.pop(\"forArea\") != self.profiles.area:",
+  "replace": "if body.pop(\"forArea\") is None:"
+ },
+ {
+  "id": "G-AREA-heal",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "and any(live[t] != cur[t][\"work\"] for t in live):",
+  "replace": "and True:"
+ },
+ {
+  "id": "P-AREA-15",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "            self._save(main=False, moving=(was, new))\n",
+  "replace": ""
+ },
+ {
+  "id": "P-AREA-14",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "area = area_name(side.get(\"area\")) if side else None",
+  "replace": "area = None"
+ },
+ {
+  "id": "P-SW-08",
+  "file": "local/hue-strips/hue_strips.py",
+  "find": "        except ValueError:\n            got = {}",
+  "replace": "        except ValueError:\n            return None, \"no JSON\""
+ },
+ {
+  "id": "U-AREA-05",
+  "file": "local/hue-strips/page.html",
+  "find": "if(body&&!body.area&&P&&P.areas)",
+  "replace": "if(false)"
  }
 ]

@@ -313,7 +313,10 @@ $('rowsC').innerHTML=COL.map(([k,n,l,r])=>`<div class="rw"><div><span class="two
 $('rowsW').innerHTML=Object.keys(WHOLE).map(k=>`<div class="rw p"><div><span class="nm"><b>${WHOLE[k][0]}</b><small>${WHOLE[k][1]}</small></span>${stepRow(k,' w')}</div></div>`).join('');
 $('rowsD').innerHTML=Object.keys(DIM).map(k=>`<div class="rw p"><div><span class="nm"><b>${DIM[k][0]}</b><small>${DIM[k][1]}</small></span>${stepRow(k,' w')}</div></div>`).join('');
 $('rowsL').innerHTML=LIGHTS.map(([k,n])=>`<div class="rw p"><div><span class="nm"><b>${n}</b></span>${stepRow('b_'+k)}</div></div>`).join('');
-async function api(body){const r=await fetch('/box'+(sel?'?preview='+sel:''),{method:body?'PUT':'GET',headers:{'X-Box-Token':tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});let j;try{j=await r.json()}catch(e){throw new Error('The Pi answered with no data ('+r.status+')')}if(!r.ok)throw new Error(j.error||r.status);return j}
+async function api(body){if(body&&!body.area&&P&&P.areas)body=Object.assign({forArea:P.areas.inUse},body);   // meant for the area shown: refused if the stream moved meanwhile
+ const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),30000);let r;
+ try{r=await fetch('/box'+(sel?'?preview='+sel:''),{method:body?'PUT':'GET',headers:{'X-Box-Token':tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:ac.signal})}
+ catch(e){throw new Error(e.name==='AbortError'?'The Pi did not answer in 30 s':e.message)}finally{clearTimeout(tm)}let j;try{j=await r.json()}catch(e){throw new Error('The Pi answered with no data ('+r.status+')')}if(!r.ok)throw new Error(j.error||r.status);return j}
 function say(t,bad){const m=$('msg');m.textContent=t||'';m.className=bad?'bad':''}
 async function put(b){busy=true;try{show(await api(b));say('Saved')}catch(e){say(e.message,true)}busy=false}
 // ---- colours for each type: every change goes to the Pi by itself (PUT /box {"types": {type: {name: value}}})
@@ -407,15 +410,14 @@ function drawCp(){const A=P&&P.areas,q=P&&P.profiles&&P.profiles[sel];if(!A||!q)
    <button type="button" class="big" id="cpGo"${full?' disabled':''}>${full?'✖ 12 profiles is the most for one type':'Copy here'}</button></div>`}
  if(cpUndo)h+=`<div id="cpDone" role="status"><span>✓ New profile “${esc(cpUndo.name)}” made from ${esc(cpUndo.from)} and in use.</span><button type="button" class="pb" id="cpUndoB">Undo</button></div>`;
  $('cpList').innerHTML=h}
-async function cpCopy(){const q=P.profiles[sel],[a,t,n]=cf.pick,ch=q.changed.length,nm=($('cpName').value||'').trim();
+async function cpCopy(){const q=P.profiles[sel],[a,t,n]=cf.pick,ch=q.changed.length,nm=($('cpName').value||'').trim()||cut(NAMES[t]+' '+n);
  if(ch&&!confirm('Profile '+q.active+' has '+plural(ch)+' not saved. Copy and use the new profile now? Undo brings them back.'))return;
- const u={sel:sel,area:P.areas.inUse,prev:q.active,vals:ch?Object.assign({},T[sel]):null,from:NAMES[t]+' · '+a+' · '+n};
- if(await pf(Object.assign({op:'copy',name:n,toType:sel,toArea:u.area,use:true},nm?{as:nm}:{},{type:t,area:a}),'Copied '+u.from+' here; the new profile is in use')){
+ const u={sel:sel,area:P.areas.inUse,prev:q.active,vals:ch?Object.assign({},T[sel],{on:undefined}):null,from:NAMES[t]+' · '+a+' · '+n};
+ if(await pf(Object.assign({op:'copy',name:n,toType:sel,toArea:u.area,use:true,as:nm},{type:t,area:a}),'Copied '+u.from+' here; the new profile is in use')){
   u.name=P.profiles[sel].active;cpUndo=u;cf.pick=null;hist=[];cpKey='';draw()}}
 async function cpBack(){const u=cpUndo;if(!u)return;for(let i=0;i<60&&(dirty||sending);i++)await new Promise(r=>setTimeout(r,50));
  if(dirty||sending||busy){tySay('Still saving the last change. Try again',true);return}
- busy=true;try{await api(Object.assign({profile:{type:u.sel,op:'use',name:u.prev}},u.vals?{types:{[u.sel]:u.vals}}:{}));
-  const j=await api({profile:{type:u.sel,op:'delete',name:u.name}});cpUndo=null;hist=[];busy=false;pfKey='';cpKey='';show(j);tySay('Undone: profile '+u.prev+' is in use again')}
+ busy=true;try{const j=await api(Object.assign({profile:[{type:u.sel,op:'use',name:u.prev},{type:u.sel,op:'delete',name:u.name}]},u.vals?{types:{[u.sel]:u.vals}}:{}));cpUndo=null;hist=[];busy=false;pfKey='';cpKey='';show(j);tySay('Undone: profile '+u.prev+' is in use again')}
  catch(e){busy=false;cpKey='';tySay('Not undone: '+e.message,true);load()}}
 function cpClick(b,d){const q=P&&P.profiles&&P.profiles[sel];if(!q||!P.areas)return false;const ch=q.changed.length;
  if(d.cfa!==undefined){cf.a=d.cfa;cf.pick=null;draw()}
@@ -440,7 +442,7 @@ function drawAs(){const S=P&&P.areaSwitch,A=P&&P.areas,sn=P.sender||{},t=$('snAr
  const k=P.tvgate&&NAMES[P.tvgate]?P.tvgate:sel,diff=asPick!==now,key=JSON.stringify([S,A.inUse,asPick,k,A.list.map(a=>A.profiles[a][k]&&A.profiles[a][k].active)]);if(key===asKey)return;asKey=key;
  $('asSub').textContent=S.sender?'The '+(WHO[S.sender]||'sender')+' sends to one area at a time. Each area keeps its own profiles.':'Each area keeps its own profiles.';
  $('asList').innerHTML=S.areas.map(a=>{const one=A.profiles[a.name]&&A.profiles[a.name][k];
-  return `<button type="button" class="ar" data-as="${esc(a.name)}" aria-pressed="${asPick===a.name}"><i aria-hidden="true"></i><span><b>${esc(a.name)}</b><small>${a.lights==null?'Lights not known':a.lights+' light'+(a.lights===1?'':'s')}${one?' · profile “'+esc(one.active)+'” for '+NAMES[k]:''}</small></span><em>${a.name===now?(live?'IN USE':'LAST USED'):''}</em></button>`}).join('');
+  return `<button type="button" class="ar" data-as="${esc(a.name)}" aria-pressed="${asPick===a.name}"><i aria-hidden="true"></i><span><b>${esc(a.name)}</b><small>${typeof a.lights!=='number'?'Lights not known':a.lights+' light'+(a.lights===1?'':'s')}${one?' · profile “'+esc(one.active)+'” for '+NAMES[k]:''}</small></span><em>${a.name===now?(live?'IN USE':'LAST USED'):''}</em></button>`}).join('');
  const g=$('asGo');g.disabled=!S.can||!diff;g.textContent=!S.can?'✖ Cannot change: '+S.why:diff?'Switch to '+asPick:'Already in use'}
 async function asSwitch(){const S=P.areaSwitch,to=asPick;if(!S.can||!to||to===(S.area||P.areas.inUse))return;
  if(busy||dirty||sending){asWait={msg:'✖ Still saving the last change. Try again.',bad:true};asOpen=false;drawAs();return}

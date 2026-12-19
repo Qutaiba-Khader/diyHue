@@ -150,11 +150,15 @@ Owner: "tie the profiles to the area"; "make the Entertainment area switchable, 
 
 - R1. Profiles are kept for each entertainment area and content type. The area in use is the one the stream goes
   to (`area_loop`, once a second, reads the area name from diyHue's frame file); its values in use are the live
-  ones (`colour-types.json`, unchanged), every other area's wait in the profiles file. File
-  `colour-profiles.json`: `{"types": the area in use, "area": its name, "others": {area: {type: {active, list,
-  work}}}}` - "types" is what the file held before, so the earlier code still reads it. First start on an older
-  file: its lists go to both first areas (`HUE_STRIPS_AREAS`, default "Philips,Esp32 strips"), the old file is
-  kept once as `colour-profiles.json.before-areas`, no live value changes. An area seen later starts as a copy
+  ones (`colour-types.json`, unchanged). Two files: `colour-profiles.json` stays `{"types": the lists of the
+  area in use}`, exactly what the earlier code reads and writes; `colour-profiles-areas.json` (new, beside it)
+  holds `{"area": the name in use, "others": {area: {type: {active, list, work}}}}`. The earlier code never
+  touches the second file, so going back to it and forward again loses no area. First start without the areas
+  file: the lists go to both first areas (`HUE_STRIPS_AREAS`, default "Philips,Esp32 strips"); no live value and
+  no byte of the two older files changes. A change of area writes the areas file first with a note of what is
+  about to happen ("from", "next") and last without it; a start that finds the note ends the change (a power cut
+  between the writes). `PUT /box` with `forArea` is refused when that is not the area in use any more (the page
+  sends it with everything). An area seen later starts as a copy
   of the one in use (at most 8). The types' on/off switches, "Follows the boards" and "as sent" are not per area.
 - R2. `PUT /box {"profile": ...}` gains `area` (default: in use), copy gains `toArea`, `as` (the copy's name) and
   `use: true` (the copy is the target's profile in use at once), and a new op `reset` (the values in use to

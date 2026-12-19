@@ -64,6 +64,14 @@ class Base(ProfBase):
         with open(self.ppath) as f:
             return json.load(f)
 
+    @property
+    def spath(self):
+        return self.ppath[:-5] + "-areas.json"
+
+    def side(self):
+        with open(self.spath) as f:
+            return json.load(f)
+
 
 class MigrationTests(Base):
     # P-AREA-01
@@ -71,13 +79,13 @@ class MigrationTests(Base):
         box = self.box
         self.op("sdr", "new", name="Night")
         self.box.put({"types": {"sdr": {"rich": 150}}})          # an unsaved edit on the values in use
-        old = {"types": self.file()["types"]}                    # what the earlier code kept
-        with open(self.ppath, "w") as f:
-            json.dump(old, f, indent=1)
-        before, tsum = self.live("sdr"), md5(self.tpath)
+        old = self.file()                                        # what the earlier code kept: this file alone
+        self.assertEqual(list(old), ["types"])
+        os.remove(self.spath)
+        before, tsum, psum = self.live("sdr"), md5(self.tpath), md5(self.ppath)
         self.box = box = self.start()
         self.assertEqual(self.said, [])
-        self.assertEqual((self.live("sdr"), md5(self.tpath)), (before, tsum))   # the live values and their file: untouched
+        self.assertEqual((self.live("sdr"), md5(self.tpath), md5(self.ppath)), (before, tsum, psum))   # the live values and both files: untouched
         ar = box.profiles.areas()
         self.assertEqual((ar["inUse"], ar["list"]), (A, [A, B]))
         for area in (A, B):
@@ -85,18 +93,102 @@ class MigrationTests(Base):
             self.assertEqual(self.astate(area, "sdr")["active"], "Night")
             self.assertEqual(self.avalues(area, "sdr"), before)
             self.assertEqual(self.astate(area, "sdr")["changed"], ["rich"])
-        self.assertEqual(self.file()["types"], old["types"])     # the earlier code still reads its part
-        with open(self.ppath + ".before-areas") as f:
-            self.assertEqual(json.load(f), old)                  # the file as it was, kept once
+        self.assertEqual((self.side()["area"], list(self.side()["others"])), (A, [B]))   # the areas are in their own file
 
-    # P-AREA-01b
-    def test_no_copy_of_the_old_file_still_starts(self):
-        old = {"types": self.file()["types"]}
+    # P-AREA-14
+    def test_going_back_to_the_earlier_code_and_forward_again_loses_no_area(self):
+        self.aop(A, "sdr", "new", name="phOnly")
+        self.aop(B, "sdr", "new", name="espOnly")
+        self.stream(B)
+        hs.area_follow(self.box)
+        self.box.put({"types": {"sdr": {"rich": 150}}})
+        # the earlier code: it knows one list (it reads "types"), changes it and writes the file its own way
+        d = self.file()
+        d["types"]["sdr"]["list"].append({"name": "madeByOld", "values": d["types"]["sdr"]["list"][0]["values"], "saved": 9})
         with open(self.ppath, "w") as f:
-            json.dump(old, f)
-        with patch.object(hs.shutil, "copyfile", side_effect=OSError("disk full")), patch.object(hs.sys, "stderr", open(os.devnull, "w")):
+            json.dump({"types": d["types"]}, f, indent=1)
+        box = self.start()
+        ar = box.profiles.areas()
+        self.assertEqual((ar["inUse"], ar["list"]), (B, [B, A]))
+        self.assertEqual([r["name"] for r in ar["profiles"][B]["sdr"]["list"]], ["1", "espOnly", "madeByOld"])
+        self.assertEqual([r["name"] for r in ar["profiles"][A]["sdr"]["list"]], ["1", "phOnly"])
+        self.assertEqual((ar["values"][B]["sdr"]["rich"], ar["values"][A]["sdr"]["rich"]), (150, 100))
+
+    # P-AREA-15
+    def test_a_power_cut_while_the_area_changes_is_put_right_at_the_next_start(self):
+        self.aop(B, "sdr", "new", name="Wall")
+        self.aop(B, "sdr", "reset", neutral=True)                # the wall's own values, not saved
+        self.box.put({"types": {"sdr": {"rich": 150}}})          # Philips' own values, not saved
+        want_b, want_a = self.avalues(B, "sdr"), self.live("sdr")
+        for cut_at in (1, 2, 3):                                 # after the 1st, 2nd, 3rd of the four writes
+            with self.subTest(cut_at=cut_at):
+                for f in (self.tpath, self.ppath, self.spath):
+                    with open(f, "rb") as src, open(f + ".keep", "wb") as dst:
+                        dst.write(src.read())
+                done = []
+
+                def replace(a, b, real=os.replace):
+                    if len(done) >= cut_at:
+                        raise KeyboardInterrupt                  # the power goes
+                    done.append(b)
+                    real(a, b)
+                box = self.start()
+                with patch.object(hs.os, "replace", replace):
+                    self.assertRaises(KeyboardInterrupt, box.profiles.set_area, B)
+                self.assertEqual(len(done), cut_at)
+                again = self.start()
+                ar = again.profiles.areas()
+                self.assertEqual((ar["inUse"], again.profiles.error), (B, ""))
+                self.assertEqual((ar["values"][B]["sdr"], ar["values"][A]["sdr"]), (want_b, want_a))
+                self.assertEqual(([r["name"] for r in ar["profiles"][B]["sdr"]["list"]], ar["profiles"][B]["sdr"]["active"]), (["1", "Wall"], "Wall"))
+                self.assertEqual([r["name"] for r in ar["profiles"][A]["sdr"]["list"]], ["1"])
+                self.assertEqual(dict(again.types.values["sdr"]), want_b)
+                self.assertNotIn("next", self.side())            # the note of the change is gone
+                self.assertEqual(self.start().profiles.areas(), ar)
+                for f in (self.tpath, self.ppath, self.spath):
+                    os.replace(f + ".keep", f)
+
+    # G-AREA-heal
+    def test_values_changed_after_the_cut_are_not_taken_for_the_last_areas(self):
+        self.aop(B, "sdr", "reset", neutral=True)
+        d = self.side()
+        nxt = d["others"].pop(B)
+        d.update({"area": B, "from": A, "next": nxt})
+        d["others"][A] = dict(self.box.profiles.all[A], **{t: dict(v, work=self.live(t)) for t, v in self.box.profiles.all[A].items()})
+        with open(self.tpath) as f:
+            live = json.load(f)
+        live["types"]["sdr"]["rich"] = 222                       # neither the last area's values nor the new one's
+        for path, obj in ((self.spath, d), (self.tpath, live)):
+            with open(path, "w") as f:
+                json.dump(obj, f)
+        box = self.start()
+        self.assertEqual((box.profiles.area, box.types.values["sdr"]["rich"]), (B, 222))
+        d["from"] = "Nowhere"                                    # a note that names no area kept: the values stay
+        live["types"]["sdr"]["rich"] = 100
+        for path, obj in ((self.spath, d), (self.tpath, live)):
+            with open(path, "w") as f:
+                json.dump(obj, f)
+        self.assertEqual(self.start().types.values["sdr"]["warm"], LIVE["sdr"].get("warm", 6500))
+
+    # G-AREA-sidefile
+    def test_an_areas_file_that_cannot_be_read_is_put_aside_and_the_lists_stay(self):
+        self.op("sdr", "new", name="Night")
+        with open(self.spath, "w") as f:
+            f.write("{not json")
+        box = self.start()
+        self.assertIn("colour-profiles-areas.json not usable", box.profiles.error)
+        self.assertIn("kept as colour-profiles-areas.json.unusable", box.profiles.error)
+        self.assertNotIn('profile "1" made', box.profiles.error)
+        self.assertTrue(os.path.exists(self.spath + ".unusable"))
+        ar = box.profiles.areas()
+        self.assertEqual((ar["list"], [r["name"] for r in ar["profiles"][A]["sdr"]["list"]], [r["name"] for r in ar["profiles"][B]["sdr"]["list"]]),
+                         ([A, B], ["1", "Night"], ["1", "Night"]))
+        with open(self.spath, "w") as f:
+            f.write("[]")
+        with patch.object(hs.os, "replace", side_effect=OSError("read-only")):
             box = self.start()
-        self.assertEqual((box.profiles.areas()["list"], box.profiles.error), ([A, B], ""))
+        self.assertIn("profiles work until the next restart", box.profiles.error)
+        self.assertEqual(box.profiles.areas()["list"], [A, B])
 
     # G-AREA-typesfile
     def test_a_values_file_that_is_not_an_object_is_said_and_todays_values_are_used(self):
@@ -112,9 +204,8 @@ class MigrationTests(Base):
             for t in hs.TYPE_NAMES:
                 self.assertEqual(self.anames(area, t), ["1"])
                 self.assertEqual(self.astate(area, t)["changed"], [])
-        self.assertEqual(sorted(self.file()), ["area", "others", "types"])
-        self.assertEqual((self.file()["area"], list(self.file()["others"])), (A, [B]))
-        self.assertFalse(os.path.exists(self.ppath + ".before-areas"))
+        self.assertEqual((list(self.file()), sorted(self.side())), (["types"], ["area", "others"]))
+        self.assertEqual((self.side()["area"], list(self.side()["others"])), (A, [B]))
 
     # P-AREA-03
     def test_a_restart_keeps_the_area_in_use_and_the_other_areas_values(self):
@@ -134,10 +225,10 @@ class MigrationTests(Base):
 
     # G-AREA-file
     def test_unusable_parts_of_the_file_are_left_out(self):
-        d = self.file()
+        d = self.side()
         d["others"] = {"": d["others"][B], "x" * 65: {}, " pad ": {}, "Third": "rubbish", B: {"sdr": {"list": "no"}}}
         d["area"] = 7
-        with open(self.ppath, "w") as f:
+        with open(self.spath, "w") as f:
             json.dump(d, f)
         box = self.start()
         self.assertEqual((box.profiles.areas()["inUse"], box.profiles.areas()["list"]), (A, [A, B]))
@@ -148,7 +239,7 @@ class MigrationTests(Base):
         self.assertIn("no profiles in it", box.profiles.error)
         self.assertTrue(os.path.exists(self.ppath + ".unusable"))
         d["others"] = {"n%d" % i: {} for i in range(12)}
-        with open(self.ppath, "w") as f:
+        with open(self.spath, "w") as f:
             json.dump(d, f)
         self.assertEqual(len(self.start().profiles.areas()["list"]), hs.AREA_MAX)
 
@@ -271,9 +362,9 @@ class FollowTests(Base):
         self.stream(B)
         hs.area_follow(self.box)
         self.assertEqual((self.live("sdr")["rich"], self.box.profiles.areas()["inUse"]), (60, B))
-        self.assertEqual(self.file()["area"], B)
+        self.assertEqual((self.side()["area"], sorted(self.side())), (B, ["area", "others"]))
         self.assertNotIn("work", self.file()["types"]["sdr"])    # the area in use: its values are the live ones
-        self.assertEqual(self.file()["others"][A]["sdr"]["work"]["rich"], 100)
+        self.assertEqual(self.side()["others"][A]["sdr"]["work"]["rich"], 100)
 
     # P-AREA-09
     def test_the_formula_changes_with_the_area(self):
@@ -478,6 +569,43 @@ class SwitchTests(Base):
         self.assertEqual(seen, [("GET", "/api/v1/hue", "Bearer T0K", ""),
                                 ("PUT", "/api/v1/execution", "Bearer T0K", '{"hueTarget": "id-b"}')])
         self.assertIn("HTTP Error 500", sb.call("GET", "/bad")[1])
+        self.assertEqual(len(seen), 3)
+
+    # P-SW-08
+    def test_a_yes_that_is_no_json_is_still_a_yes(self):
+        seen, bodies = [], {"GET": json.dumps({"groupId": "id-a", "groups": GROUPS}).encode(), "PUT": b"OK", "POST": b"done"}
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _do(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append((self.command, self.path))
+                out = bodies[self.command] if "state" not in self.path else json.dumps(
+                    {"hue": {"bridges": [{"host": "h", "streaming": True, "areaId": "id-a", "areas": [{"id": "id-b", "name": B}]}]}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+            do_GET = do_PUT = do_POST = _do
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        tok = os.path.join(self.dir.name, "tok.json")
+        with open(tok, "w") as f:
+            json.dump({"accessToken": "T0K"}, f)
+        base = "http://127.0.0.1:%d" % srv.server_address[1]
+        sb = hs.SyncBox(url=base + "/api/v1", token_file=tok)
+        self.assertEqual(sb.set_area(B), "")
+        self.assertEqual(seen, [("GET", "/api/v1/hue"), ("PUT", "/api/v1/execution")])   # no second way tried
+        bodies["PUT"] = b"[1]"
+        self.assertEqual(sb.call("PUT", "/execution", {})[0], {})
+        self.assertEqual(hs.tv_set_area(B, base), "")
+        with patch.object(hs.SyncBox, "token", lambda self: "T"), patch.object(hs.urllib.request, "urlopen") as op:
+            op.return_value.read.return_value = json.dumps({"device": {}, "hue": {"groups": {"g1": {"name": A, "numLights": "<b>5"},
+                                                                                       "g2": {"name": B, "numLights": 2}, "g3": 7}}}).encode()
+            self.assertEqual(hs.SyncBox(url="http://x").read_once()["areas"], [{"name": A, "lights": None}, {"name": B, "lights": 2}])
 
     # P-SW-05
     def test_the_tv_app_is_told_with_its_own_action(self):
@@ -553,7 +681,8 @@ class SwitchTests(Base):
 class PageTests(unittest.TestCase):
     # U-AREA-01
     def test_a_copy_always_goes_into_the_area_and_type_open_now_as_a_new_profile_in_use(self):
-        self.assertIn("Object.assign({op:'copy',name:n,toType:sel,toArea:u.area,use:true},nm?{as:nm}:{},{type:t,area:a})", PAGE)
+        self.assertIn("Object.assign({op:'copy',name:n,toType:sel,toArea:u.area,use:true,as:nm},{type:t,area:a})", PAGE)
+        self.assertIn("nm=($('cpName').value||'').trim()||cut(NAMES[t]+' '+n);", PAGE)   # an emptied field: the name first offered
         self.assertIn("u={sel:sel,area:P.areas.inUse,prev:q.active,", PAGE)
         self.assertIn("filter(r=>!(a===here&&t===sel&&r.name===q.active))", PAGE)   # the open profile is never a source
         self.assertIn("ft=cf.t||sel", PAGE)                      # the signal filter starts at the type open now
@@ -567,9 +696,8 @@ class PageTests(unittest.TestCase):
     # U-AREA-02
     def test_what_would_drop_unsaved_changes_asks_first_and_undo_brings_them_back(self):
         self.assertIn("if(ch&&!confirm('Profile '+q.active+' has '+plural(ch)+' not saved. Copy and use the new profile now?", PAGE)
-        self.assertIn("vals:ch?Object.assign({},T[sel]):null", PAGE)
-        self.assertIn("api(Object.assign({profile:{type:u.sel,op:'use',name:u.prev}},u.vals?{types:{[u.sel]:u.vals}}:{}))", PAGE)
-        self.assertIn("api({profile:{type:u.sel,op:'delete',name:u.name}})", PAGE)
+        self.assertIn("vals:ch?Object.assign({},T[sel],{on:undefined}):null", PAGE)   # never the type's own switch
+        self.assertIn("api(Object.assign({profile:[{type:u.sel,op:'use',name:u.prev},{type:u.sel,op:'delete',name:u.name}]},u.vals?{types:{[u.sel]:u.vals}}:{}))", PAGE)
         self.assertIn("if(!confirm('Set every setting of '+NAMES[sel]+' · '+P.areas.inUse+' to “no change”?", PAGE)
         self.assertIn("pf({op:'reset',neutral:true}", PAGE)
         self.assertIn("if(!ch||!confirm('Drop the '+plural(ch)+' and go back to profile '", PAGE)
@@ -580,8 +708,30 @@ class PageTests(unittest.TestCase):
         box.profiles.load()
         box.put({"types": {"sdr": {"rich": 150}}})
         box.put({"profile": {"type": "sdr", "op": "new", "name": "N"}})
-        self.assertIsNone(box.put({"profile": {"type": "sdr", "op": "use", "name": "1"}, "types": {"sdr": {"rich": 77}}}))
-        self.assertEqual((box.types.values["sdr"]["rich"], box.profiles.state()["sdr"]["changed"]), (77, ["rich"]))
+        undo = [{"type": "sdr", "op": "use", "name": "1"}, {"type": "sdr", "op": "delete", "name": "N"}]
+        self.assertIsNone(box.put({"profile": undo, "types": {"sdr": {"rich": 77}}}))   # one request: never half an undo
+        st = box.profiles.state()["sdr"]
+        self.assertEqual((box.types.values["sdr"]["rich"], st["changed"], [r["name"] for r in st["list"]]), (77, ["rich"], ["1"]))
+        self.assertIn("no such profile", box.put({"profile": undo, "types": {"sdr": {"rich": 5}}}))   # a refusal ends the request:
+        self.assertEqual(box.types.values["sdr"]["rich"], 100)   # what came before it is done (profile 1 as saved), the values after it are not
+        for bad in ([], [undo[0]] * 5):
+            self.assertIn("profile.type", box.put({"profile": bad}))
+
+    # U-AREA-05, G-AREA-for
+    def test_what_the_page_sends_is_meant_for_the_area_it_showed(self):
+        self.assertIn("if(body&&!body.area&&P&&P.areas)body=Object.assign({forArea:P.areas.inUse},body);", PAGE)
+        self.assertIn("setTimeout(()=>ac.abort(),30000)", PAGE)   # a call that hangs ends, the page goes on
+        self.assertIn("typeof a.lights!=='number'?'Lights not known'", PAGE)
+        box = hs.Box()
+        box.profiles.load()
+        self.assertIsNone(box.put({"forArea": A, "types": {"sdr": {"rich": 150}}}))
+        box.profiles.set_area(B)                                 # the stream moved while a question was open on the page
+        for body in ({"types": {"sdr": {"rich": 60}}}, {"profile": {"type": "sdr", "op": "new"}}, {"briSync": True}):
+            self.assertEqual(box.put(dict(body, forArea=A)), "the area in use is Esp32 strips now: nothing was changed, look again")
+        ar = box.profiles.areas()
+        self.assertEqual((ar["values"][B]["sdr"]["rich"], ar["values"][A]["sdr"]["rich"], len(ar["profiles"][B]["sdr"]["list"])), (100, 150, 1))
+        self.assertFalse(box.params.get("briSync"))
+        self.assertIsNone(box.put({"forArea": B, "types": {"sdr": {"rich": 60}}}))
 
     # U-AREA-03
     def test_names_typed_by_the_owner_or_sent_by_a_bridge_are_shown_as_text(self):

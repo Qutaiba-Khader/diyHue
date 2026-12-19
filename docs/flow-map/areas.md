@@ -8,9 +8,8 @@ Owner 2026-12-19: profiles are kept for each entertainment area and content type
 
 | ID | Entry | Conditions | Expected | Checks | If it fails |
 |---|---|---|---|---|---|
-| P-AREA-01 | service start | colour-profiles.json from before the areas (only "types") | its lists go to both areas; live values and colour-types.json bytes unchanged; "types" part of the file unchanged; old file kept once as .before-areas | state of both areas, md5, file | Profiles.load: `made` branch, _copy |
-| P-AREA-01b | service start | the old file cannot be copied aside | starts all the same, says so on stderr | areas, error | Profiles.load copyfile |
-| P-AREA-02 | service start | no file | profile "1" of every type in both areas; file = types + area + others | state, file keys | Profiles.load |
+| P-AREA-01 | service start | only colour-profiles.json, as the earlier code kept it (no areas file) | its lists go to both areas; live values, colour-types.json and colour-profiles.json not one byte different; the areas are written to colour-profiles-areas.json | state of both areas, md5 of both files | Profiles.load: `made` branch, _copy |
+| P-AREA-02 | service start | no file | profile "1" of every type in both areas; profiles file = {"types"}, areas file = {"area", "others"} | state, file keys | Profiles.load |
 | P-AREA-03 | service restart | another area's values changed, area in use moved and back | area in use, each area's profile in use and values in use come back | areas() | Profiles._save / load `others` + work |
 | P-AREA-04 | PUT profile with "area" = the area not in use | new, reset, save, use, reset neutral, revert, rename, delete | all work there; no live value and no byte of colour-types.json changes; the area in use's list untouched | values, md5, lists | Profiles._work / _set_work |
 | P-AREA-05 | PUT profile reset | area in use | values in use = today's defaults (neutral: true = no effect at all); saved profiles untouched, revert brings them back | values | Profiles.op reset |
@@ -21,11 +20,14 @@ Owner 2026-12-19: profiles are kept for each entertainment area and content type
 | P-AREA-09 | change in the other area, then the stream moves there | | the formula in use is rebuilt only when the area in use changes | Types.version, block | Profiles._set_work / set_area |
 | P-AREA-10 | stream into an area never seen | | it starts as a copy (not the same list) of the area in use | lists | Profiles.set_area new area |
 | P-AREA-11 | GET /box | | "profiles" = the area in use (the page of before), "areas" = in use, list, each area's state and values | status | Box.status, Profiles.areas |
+| P-AREA-14 | the earlier code ran for a while (it rewrote colour-profiles.json its own way), then this code starts | another area was in use | every area keeps its lists and unsaved values; what the earlier code added is in the area that was in use | areas() | the areas file is never touched by the earlier code |
+| P-AREA-15 | the power goes while the area in use changes | after the 1st, 2nd, 3rd of the four file writes | the next start ends the change: new area in use with its own lists and values, the last area's unsaved values kept, the note gone | areas(), values, files | Profiles.set_area order, load `next` |
 | P-AREA-12 | area_loop | one look fails | said on stderr, the next look still runs | calls | area_loop |
 | P-SW-01 | PUT /box {"area"} | sender = Sync Box | GET /hue for the area's id, PUT /execution {"hueTarget": id}; the profiles do not move yet | calls | SyncBox.set_area |
 | P-SW-02 | PUT /box {"area"} | the box refuses /execution | PUT /hue {"groupId": id}; both refused: said | calls, text | SyncBox.set_area fallback |
 | P-SW-03 | PUT /box {"area", "profile"} | the switch is refused | the rest of the request is not done | list | Box.put area branch |
 | P-SW-04 | SyncBox.call / set_area against an HTTP server | no token; token | bearer token sent, JSON body, an error answer comes back as text | requests seen | SyncBox.call |
+| P-SW-08 | the box / the TV app answers a write with 200 and no JSON | "OK", a list | taken as done, no second way tried; a light count that is no number is not passed on | calls, value | SyncBox.call, tv_set_area, read_once |
 | P-SW-05 | tv_set_area | TV app streaming to a bridge | POST /api/do (X-Ambient) hue-area with that bridge's host and the area's id; already there: nothing sent; its error passed on; no answer: said | form, texts | tv_set_area |
 | P-SW-06 | PUT /box {"area"} | sender = TV app | the TV way, nothing to the Sync Box | calls | switch_area kind tv |
 | P-SW-07 | GET /box "areaSwitch" | Sync Box, TV app, another sender, nobody | can / why / sender / area / areas | value | area_switch_state |
@@ -34,7 +36,7 @@ Owner 2026-12-19: profiles are kept for each entertainment area and content type
 | S-AREA-03 | simulator: the stream stops in the middle of a switch | never returns; later starts in the new area | area in use, values and files stay; the page is told nobody streams; when it starts again the new area is loaded | lights(), file bytes | area_follow |
 | S-AREA-04 | simulator: the Sync Box refuses | both calls; an unknown area; only /execution refused | 400 with the reason, nothing changed on disk or in use; the older call works | file bytes, calls | SyncBox.set_area |
 | S-AREA-05 | simulator: the page's copy, undo and both resets on both areas | source in the other area too | new profile in the open (area, type) and in use; undo leaves the list and light as before; back-to-saved and neutral change only the open area | lists, lights() | Profiles.op |
-| S-AREA-06 | simulator: start on files from before the areas, then a first switch there and back | | colour-types.json and box-params.json not one byte different; values and formula blocks equal to a start with no profiles file | file bytes, lights() | Profiles.load, set_area |
+| S-AREA-06 | simulator: start on files from before the areas, then a first switch there and back | | colour-types.json, box-params.json and colour-profiles.json not one byte different; values and formula blocks equal to a start with no profiles file | file bytes, lights() | Profiles.load, set_area |
 
 ## Guards
 
@@ -42,6 +44,9 @@ Owner 2026-12-19: profiles are kept for each entertainment area and content type
 |---|---|---|---|---|---|
 | G-AREA-file | service start | area names empty, too long, padded, not an object; more than AREA_MAX; "area" not text | left out; at most AREA_MAX areas; first areas made again | areas list | Profiles.load, area_name |
 | G-AREA-typesfile | service start | colour-types.json holds no object | said, today's values used, the areas still made | types error | Types._read |
+| G-AREA-heal | start with a note of an unfinished change | values in use are neither the last area's nor the new one's; the note names no area kept | the values in use stay | values | load heal condition |
+| G-AREA-sidefile | service start | the areas file cannot be read; cannot be put aside | put aside as .unusable and said, the lists of the profiles file go to every area; or said "until the next restart" | error, files | Profiles._aside |
+| G-AREA-for | PUT /box with "forArea" | it is not the area in use any more | the whole request is refused with the area in use named; nothing changes | text, values, params | Box.put forArea |
 | G-AREA-unknown | PUT profile | "area" / "toArea" not kept, or not text | refused, nothing changes | text, state | Profiles.op area checks |
 | G-AREA-last | PUT profile delete in the other area | one profile | refused | text | op delete |
 | G-AREA-inuse | PUT profile delete in the other area | the one in use there | refused | text | op delete |
@@ -68,5 +73,5 @@ Owner 2026-12-19: profiles are kept for each entertainment area and content type
 
 | Location | Anchor | Class | Reason |
 |---|---|---|---|
-| `local/hue-strips/hue_strips.py:1914` | `2920f786da` | external | start-up under __main__: the thread that runs area_loop is started only when the service runs on the Pi; area_loop itself is tested (P-AREA-12) |
-| `local/hue-strips/hue_strips.py:1915` | `f30b861aeb` | external | start-up under __main__ (the try around start_box_server): runs only when the service runs on the Pi; it was already an accepted gap, its key moved with the line added above |
+| `local/hue-strips/hue_strips.py:1968` | `2920f786da` | external | start-up under __main__: the thread that runs area_loop is started only when the service runs on the Pi; area_loop itself is tested (P-AREA-12) |
+| `local/hue-strips/hue_strips.py:1969` | `f30b861aeb` | external | start-up under __main__ (the try around start_box_server): runs only when the service runs on the Pi; it was already an accepted gap, its key moved with the line added above |

@@ -170,6 +170,7 @@ class MigrationSim(Base):
         self.assertEqual(w.said, [])
         self.assertEqual(w.text("colour-types.json").decode(), self.FILES["colour-types.json"])   # not one byte
         self.assertEqual(w.text("box-params.json").decode(), self.FILES["box-params.json"])
+        self.assertEqual(w.text("colour-profiles.json").decode(), self.FILES["colour-profiles.json"])
         self.assertEqual({t: w.lights(t) for t in hs.TYPE_NAMES}, want)
         j = self.ok()
         live = {t: {k: v for k, v in one.items() if k != "on"} for t, one in j["types"].items()}   # "on" = the type's switch
