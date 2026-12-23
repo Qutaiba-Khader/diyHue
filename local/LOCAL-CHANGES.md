@@ -176,3 +176,8 @@ Owner: "tie the profiles to the area"; "make the Entertainment area switchable, 
   values from another type" and "reset to today's values" buttons are gone (the design replaced them).
 - Tests: `tests/test_hue_strips_areas.py`, simulator `tests/hue_strips_sim.py` + `tests/test_hue_strips_sim.py`
   (stand-in Sync Box, TV app and stream; never a real device). Map: `docs/flow-map/areas.md`.
+
+## Upstream update 2026-12-23 (12a3be2, 10 changes since 64d7cb3)
+- `flaskUI/restful.py`: upstream's v1 stream start (#1212) takes the area's last owner or the Sync Box's user before the caller. Ours: a caller with its
+  own client key streams as itself, only a caller without one (the web page) gets upstream's choice. Else the TV app after the Sync Box waits for the wrong key.
+- Native gradient (#1220) is for lights of protocol `wled` only; there are none here. Our strips take gradient points through hue-strips already.

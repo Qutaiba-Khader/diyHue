@@ -8,7 +8,7 @@ import os
 from threading import Thread
 from datetime import datetime, timezone
 from lights.discover import scanForLights, manualAddLight
-from sensors.sensor_types import MOTION_SENSOR_MODELS
+from sensors.sensor_types import MULTI_SENSOR_MODELS
 from functions.core import capabilities, staticConfig, nextFreeId
 from flask_restful import Resource
 from flask import request
@@ -60,6 +60,29 @@ APP_WRITABLE_CONFIG = {"name", "zigbeechannel", "ipaddress", "dhcp", "netmask", 
                        "proxyaddress", "proxyport", "UTC", "timezone", "linkbutton", "touchlink",
                        "portalservices", "swupdate2"}
 APP_WRITABLE_SWUPDATE2 = {"checkforupdate", "autoinstall"}
+
+def entertainmentUser(group, fallback):
+    """API user whose credentials the entertainment client knows.
+
+    The HDMI Sync Box and the Hue App pair with their own API user and
+    client key, which is also the DTLS identity/PSK of the stream. The web
+    interface starts the stream with the WebUi user (no client key), so it
+    has to reuse the streaming user of the last session instead.
+    """
+    owner = group.stream.get("owner")
+    if owner in bridgeConfig["apiUsers"]:
+        return bridgeConfig["apiUsers"][owner]
+    def _name(user):
+        return getattr(user, "name", None) or getattr(user, "username", "") or ""
+
+    candidates = [user for user in bridgeConfig["apiUsers"].values()
+                  if user.client_key and _name(user) != "WebUi"]
+    for user in candidates:
+        if "sync" in _name(user).lower():
+            return user
+    if candidates:
+        return candidates[0]
+    return fallback
 
 def fullConfigAccess(username):
     if isLocalRequest():
@@ -421,15 +444,19 @@ class Element(Resource):
                 bridgeConfig["groups"][resourceid].lights = [] #empty the list
                 for light in putDict["lights"]:
                     bridgeConfig["groups"][resourceid].add_light(bridgeConfig["lights"][light])
-            if "stream" in putDict:
+            if "stream" in putDict and hasattr(bridgeConfig["groups"][resourceid], "stream"):
                 if "active" in putDict["stream"]:
                     if putDict["stream"]["active"]:
                         if not bridgeConfig["groups"][resourceid].stream["active"]:
                             logging.info("start hue entertainment")
-                            bridgeConfig["groups"][resourceid].update_attr({"stream": {"active": True}})
+                            caller = bridgeConfig["apiUsers"][username]
+                            # local patch 2026-12-23: a caller with its own client key streams as itself (the TV app after the Sync Box)
+                            user = caller if caller.client_key else entertainmentUser(bridgeConfig["groups"][resourceid], caller)
+                            bridgeConfig["groups"][resourceid].update_attr(
+                                {"stream": {"active": True, "owner": user.username}})
                             bridgeConfig["groups"][resourceid]._stream_from = request.remote_addr   # local patch 2026-12-19: the sender, for the hue-strips page
                             Thread(target=entertainmentService, args=[
-                                   bridgeConfig["groups"][resourceid], bridgeConfig["apiUsers"][username]]).start()
+                                   bridgeConfig["groups"][resourceid], user]).start()
                     else:
                         logging.info("stop hue entertainent")
                         proc = bridgeConfig["groups"][resourceid].stream.get("_proc")
@@ -466,7 +493,7 @@ class Element(Resource):
                     logging.info("link not found")
             configManager.bridgeConfig.mark_dirty("resourcelinks")
         # delete also light and temperature sensor
-        if resource == "sensors" and bridgeConfig["sensors"][resourceid].modelid in MOTION_SENSOR_MODELS:
+        if resource == "sensors" and bridgeConfig["sensors"][resourceid].modelid in MULTI_SENSOR_MODELS:
             for sensor in list(bridgeConfig["sensors"].keys()):
                 if bridgeConfig["sensors"][sensor].uniqueid != None and bridgeConfig["sensors"][sensor].uniqueid[:-1] == bridgeConfig["sensors"][resourceid].uniqueid[:-1] and bridgeConfig["sensors"][sensor].id_v1 != resourceid:
                     del bridgeConfig["sensors"][sensor]
