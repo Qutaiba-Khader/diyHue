@@ -10,7 +10,7 @@ Outside streaming (Hue app on/off/colour) it answers the native_multi HTTP API (
 
 The TV app's own colour processing (2026-12-12): the Hue Sync Box knows nothing about the TV's colour settings, so
 the stream's points (never the Hue app's colours) pass through `Box.apply` before they become DDP. The formula is
-read from the TV app (GET :8099/api/colour-pipeline, every 2 s). The page and the TV app reach this program over
+read from the TV app (GET :8573/api/colour-pipeline, every 2 s). The page and the TV app reach this program over
 HTTP on the LAN: GET/PUT http://<pi>:8098/box with the header X-Box-Token (see README.md).
 (Until 2026-12-17 there were also hand-set SDR / HDR sets, a live scale and a strip dimmer here; nothing used them
 since 2026-12-12 and they are deleted. PUT /box still takes their old keys and drops them: OLD_KEYS.)
@@ -1112,8 +1112,8 @@ STRIPS = [
 
 TV_SPEC = {"spec": None, "version": None, "at": None, "key": None}   # "at": time.monotonic() of the TV app's last good answer
 TV_SPEC_HOLD_S = 6.0   # the TV app's spec is dropped this long after its last good answer
-TV_SPEC_URL = "http://%s:8099/api/colour-pipeline" % TV_IP
-TV_APP_URL = "http://%s:8099" % TV_IP   # the TV app's own page server (state, actions)
+TV_SPEC_URL = "http://%s:8573/api/colour-pipeline" % TV_IP
+TV_APP_URL = "http://%s:8573" % TV_IP   # the TV app's own page server (state, actions)
 
 
 def _volatile(key):
@@ -1139,7 +1139,7 @@ def spec_key(s):
 # The TV writes its picture level (APL, 0-255) into its shared memory at every picture refresh; the TV app hands it out
 # read only. The 10-s value in /api/state is the same number, late. A thread of its own reads it: the frame path never
 # waits for the TV, it only takes the newest lift.
-APL_URL = "http://%s:8099/api/tv-picture/probe?shm=0x77b4&n=1" % TV_IP
+APL_URL = "http://%s:8573/api/tv-picture/probe?shm=0x77b4&n=1" % TV_IP
 APL_EVERY_S = 0.2
 APL_HOLD_S = 3.0                # no good answer for this long: back to the type's fixed lift, gliding
 APL_LIFT = (0.25, 1.0)          # the live lift stays in here: never darker than sent, never past this curve (0.45 until

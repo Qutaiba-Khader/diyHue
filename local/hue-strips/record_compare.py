@@ -3,7 +3,7 @@
 (what it sends its boards over USB), so we can see what the box params should be. Stdlib only.
 
   record_compare.py record NAME [--seconds 60] [--tv 192.168.1.130] [--pi 127.0.0.1]
-      Polls the TV (GET :8099/api/colors) and the middleman (GET :8098/box) about 20 times a second and writes
+      Polls the TV (GET :8573/api/colors) and the middleman (GET :8098/box) about 20 times a second and writes
       one file per session: sessions/NAME-<time>.jsonl. Also switches the middleman's own full-rate recording
       (box-record.jsonl) on for the session. Play the same scene for each session (e.g. Xbox SDR, then HDR).
   record_compare.py compare FILE
@@ -37,7 +37,7 @@ def sample(tv, box, t):
 
 def record(args):
     token = open(args.token_file).readline().strip()
-    pi, tv = "http://%s:%d/box" % (args.pi, args.pi_port), "http://%s:8099/api/colors" % args.tv
+    pi, tv = "http://%s:%d/box" % (args.pi, args.pi_port), "http://%s:8573/api/colors" % args.tv
     os.makedirs(args.out, exist_ok=True)
     path = os.path.join(args.out, "%s-%s.jsonl" % (args.name, time.strftime("%Y%m%d-%H%M%S")))
     get(pi, token, {"record": True})

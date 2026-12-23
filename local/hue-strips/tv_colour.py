@@ -3,9 +3,9 @@
 
 Port of tv/service/ColourPipeline.cs (docs/COLOUR-PIPELINE.md): what the TV app does to a light's colour after the
 sampling and before the sending, set by the TV's own HDR flag and the app's settings. The parameters come from the
-TV app: GET http://<tv>:8099/api/colour-pipeline (JSON, "version" moves whenever any of them does).
+TV app: GET http://<tv>:8573/api/colour-pipeline (JSON, "version" moves whenever any of them does).
 
-    spec = json.load(urlopen("http://192.168.1.130:8099/api/colour-pipeline"))
+    spec = json.load(urlopen("http://192.168.1.130:8573/api/colour-pipeline"))
     r, g, b = apply([r, g, b], spec)        # 0..255 values with fractions in and out
 
 Not in it: brightness (the boards do it), capture / sampling (the box does it), smoothing over time.
