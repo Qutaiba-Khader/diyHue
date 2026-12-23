@@ -181,3 +181,5 @@ Owner: "tie the profiles to the area"; "make the Entertainment area switchable, 
 - `flaskUI/restful.py`: upstream's v1 stream start (#1212) takes the area's last owner or the Sync Box's user before the caller. Ours: a caller with its
   own client key streams as itself, only a caller without one (the web page) gets upstream's choice. Else the TV app after the Sync Box waits for the wrong key.
 - Native gradient (#1220) is for lights of protocol `wled` only; there are none here. Our strips take gradient points through hue-strips already.
+- Web page files: diyHueUI v2.0.4 installed by hand 2026-12-23 07:38 (sha256 59fa62eb…). Old ones: Pi `/root/backups/ui-before-2.0.4/`.
+- `/opt/hue-strips/tv_colour.py`: White brightness dims white only (band 0.09-0.22), live since 2026-12-23 07:38.
