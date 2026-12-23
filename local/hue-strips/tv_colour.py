@@ -180,7 +180,10 @@ LIGHTS = ("ls", "rs", "top", "bot", "bl", "br")
 TYPE_KEYS = {"rich": (50, 300, 100), "warm": (3000, 8000, 6500), "bri": (0, 200, 100), "dark": (0, 40, 0),
              "lift": (30, 100, 100), "apl": (0, 200, 0), "order": (0, 2, 0),
              "white": (10, 100, 100)}
-WHITE_ALL, WHITE_NONE = 0.12, 0.45   # colourfulness ((max-min)/max): white up to the first, a colour from the second
+# colourfulness ((max-min)/max): white up to the first, a colour from the second, a straight line between (2026-12-23;
+# before: 0.12 - 0.45 with an S curve, which also dimmed skin, cream, pink and pale blue)
+WHITE_ALL, WHITE_NONE = 0.09, 0.22
+_MID_LEAD = 0.3   # colour strength: the middle channel's own gentler power applies in full from this lead (_HG_LOW)
 LIFT_FROM, LIFT_FULL = 4.0, 30.0   # of 255: no lift at or under the first, all of it from the second
 TYPE_KEYS.update({c: (0, 300, 100) for c in COLOURS})
 TYPE_KEYS.update({"l_" + c: (-30, 30, 0) for c in COLOURS})
@@ -401,7 +404,6 @@ def run(P, r, g, b, light=None, k=1.0):
     pale = 0.0   # 1 = white, 0 = a colour
     if P.white and m0 > 0:
         pale = min(1.0, max(0.0, (WHITE_NONE - (m0 - min(r, g, b)) / m0) / (WHITE_NONE - WHITE_ALL)))
-        pale = pale * pale * (3.0 - 2.0 * pale)
     if P.gain != 1.0 and m0 > LIFT_FROM:
         u = raised(m0, P.lift, P.gain) / m0
         r, g, b = r * u, g * u, b * u
@@ -443,6 +445,10 @@ def run(P, r, g, b, light=None, k=1.0):
                 which = 5
             t = (mid / m - 0.25) / 0.20
             t = 0.0 if t < 0.0 else 1.0 if t > 1.0 else t
+            if t > 0.0 and m > lo:   # 2026-12-23: two equal weaker channels take the same power (a pink no longer jumps)
+                lead = (mid - lo) / ((m - lo) * _MID_LEAD)
+                if lead < 1.0:
+                    t *= lead
             k_mid = kk + (P.k_low - kk) * t
             lo = m * (lo / m) ** kk if lo > 0 else 0.0
             mid = m * (mid / m) ** k_mid if mid > 0 else 0.0
