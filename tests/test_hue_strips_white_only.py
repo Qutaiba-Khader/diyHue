@@ -26,6 +26,7 @@ class WhiteOnly(unittest.TestCase):
         self.assertAlmostEqual(self.kept((255, 255, 255)), 0.40, places=6)
         self.assertAlmostEqual(self.kept((255, 255, 255), 50), 0.50, places=6)
         self.assertGreater(self.kept((10, 10, 10)), 0.9)   # faint white hardly
+        self.assertLess(self.kept((255, 244, 225)), 0.60)   # a warm white is still white
 
     def test_light_colours_are_left_alone(self):   # P-WHITE-02
         for colour in ((255, 235, 200), (240, 190, 195), (230, 225, 170), (150, 190, 220), (230, 190, 165),
