@@ -51,8 +51,6 @@ h2{margin:0;font-size:20px;font-weight:700}
 .hue .n{flex:1;font-size:15px;font-weight:500;min-width:0}
 .hue .v{width:48px;text-align:center;font-family:'Space Grotesk',Inter,sans-serif;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
 .note{margin:0;font-size:13px;line-height:1.5;color:var(--mut)}
-.out{background:var(--tile);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
-.out .rate{font-size:13px;color:var(--acc);font-variant-numeric:tabular-nums}
 .lbl{font-size:12px;color:var(--mut)}
 button{font-family:inherit;touch-action:manipulation}
 .tys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -72,8 +70,7 @@ section.sec{padding:16px;gap:8px}
 .pv[hidden]{display:none}
 .pv .r8{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}.pv .r8 b{text-align:center;font-size:15px}
 .pv .r8 i{display:block;height:44px;border-radius:9px}
-.pv .ring{display:grid;grid-template-columns:56px minmax(0,1fr) 56px;grid-template-rows:34px 96px 34px;gap:5px}
-.pv .ring i{display:block;border-radius:9px}.pv .ring em{display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;background:#05060a;border:2px solid #4a4370;border-radius:8px}
+.pv .ring svg{display:block;width:100%;height:auto;box-sizing:border-box;border:2px solid #4a4370;border-radius:12px;background:#141124}
 .pv i.none{background:repeating-linear-gradient(45deg,#1c2030,#1c2030 6px,#151821 6px,#151821 12px)}
 #tyMsg{min-width:0;font-size:13px;color:var(--acc);overflow-wrap:anywhere}#tyMsg.bad{color:#ff9aa5;font-weight:600}
 #undo{flex:none;height:48px;padding:0 20px;border-radius:14px;border:1px solid var(--btnline);font-size:15px;font-weight:600;background:var(--btn);color:var(--fg);cursor:pointer}
@@ -267,12 +264,6 @@ button.mini span{display:flex;justify-content:space-between;width:100%}
  <h2 id="brT">Bridge</h2>
  <div class="row"><div style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">Keep the Hue Sync PC app connected</b><span class="sub" id="kaNote">–</span></div>
   <button class="sw" id="ka" type="button" aria-pressed="false" aria-label="Keep the Hue Sync PC app connected"><i></i></button></div>
-</section>
-
-<section aria-labelledby="outT">
- <h2 class="cap" id="outT">Where the colours go</h2>
- <div id="outs" style="display:flex;flex-direction:column;gap:12px"></div>
- <div class="row"><span class="lbl">Cost per frame</span><span class="lbl" id="cost">–</span></div>
 </section>
 
 <section class="sec" aria-label="Testing">
@@ -472,10 +463,17 @@ function pfClick(b,d){const q=P&&P.profiles&&P.profiles[sel];if(!q)return true;c
  else if(b.id==='pfBack'){if(!confirm('Drop the '+ch+' change'+(ch>1?'s':'')+' and go back to profile '+q.active+' as saved?'))return true;pf({op:'revert'},'Back to profile '+q.active+' as saved')}
  else if(b.id==='pfNew'){const nm=prompt('Name for the new profile (empty = the next number)','');if(nm===null)return true;pf(Object.assign({op:'new'},nm.trim()?{name:nm.trim()}:{}),'New profile made from the current values')}
  else return false;return true}
-const RING=[0,1,2,7,-1,3,6,5,4];let pvTv=false;
+let pvTv=false;
+// The box's 8 places on the screen as measured (ambilight-tv box_colour_model.md, "Rectangles"), on a 160 x 90 screen: the side
+// bands reach 25 % into the picture, a corner is 35 % wide and 38 % high. The places overlap; a corner is drawn whole as an elbow
+// and a side shows the part of it that no corner covers.
+const SHAPE=['M0 0H56.4V22.5H40V34.2H0Z','M56.4 0H103.6V22.5H56.4Z','M160 0H103.6V22.5H120V34.2H160Z','M120 34.2H160V55.8H120Z',
+ 'M160 90H103.6V67.5H120V55.8H160Z','M56.4 67.5H103.6V90H56.4Z','M0 90H56.4V67.5H40V55.8H0Z','M0 34.2H40V55.8H0Z'];
 function drawPv(){const v=pv&&pv.type===sel?pv:null,pl=v&&v.places,any=pl&&pl.some(x=>x.box);
  const cell=(i,k)=>{const x=pl&&pl[i],c=x&&x[k];return c?`<i style="background:${css(c)}"></i>`:'<i class="none"></i>'};
- const row=k=>RING.filter(i=>i>=0).sort((a,b)=>a-b).map(i=>cell(i,k)).join(''),ring=k=>RING.map(i=>i<0?'<em>TV</em>':cell(i,k)).join('');
+ const row=k=>SHAPE.map((_,i)=>cell(i,k)).join('');
+ const ring=k=>'<svg viewBox="0 0 160 90" stroke="#141124" stroke-width="1.6" stroke-linejoin="round">'+SHAPE.map((d,i)=>{const x=pl&&pl[i],c=x&&x[k];return `<path d="${d}" fill="${c?css(c):'#1c2030'}"/>`}).join('')+
+  '<path d="M40 22.5H120V67.5H40Z" fill="#05060a"/><text x="80" y="48" text-anchor="middle" font-size="9" font-weight="700" fill="#b9b3cf" stroke="none">TV</text></svg>';
  $('pbR').innerHTML=row('box');$('plR').innerHTML=row('lights');$('pbT').innerHTML=ring('box');$('plT').innerHTML=ring('lights');
  $('pvR').hidden=pvTv;$('pvT').hidden=!pvTv;$('pvRows').setAttribute('aria-pressed',!pvTv);$('pvTv').setAttribute('aria-pressed',pvTv);
  const n=$('pvNote');if(!v){n.hidden=true}else if(!pl){n.hidden=false;n.textContent='No picture from the box yet: the colours show when sync runs'}
@@ -533,11 +531,6 @@ $('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
  const c=s.content||{},fmt=(c.format||'').toUpperCase();
  $('sbSig').textContent=c.width?(fmt||'–'):'nothing';$('sbIn').textContent=s.inputName||s.input||'–';
  const on=!!s.syncActive;$('syncPill').className='pill'+(on?' on':'');$('syncTxt').textContent=s.ok===false?'Box not answering':(on?'Sync on':'Sync off');
- $('outs').innerHTML=(st.strips||[]).map(x=>`<div class="out"><div class="row"><b>${x.name}</b><span class="rate">${x.streaming?Math.round(x.fpsOut)+'/s':'idle'}</span></div></div>`).join('')+
-  (()=>{const ph=j.philips,sn=j.sender||{},head=r=>`<div class="out"><div class="row"><b>Philips lights (Hue Bridge Pro)</b><span class="rate">${r}</span></div>`;
-   if(!ph)return head(sn.forward?'live':'idle')+`<span class="lbl">Measuring is off</span></div>`;
-   if(!ph.live)return head('idle')+`<span class="lbl">Nothing goes to the real bridge now</span></div>`;
-   return head(ph.fpsOut+'/s')+`<span class="lbl">${ph.channels.length} points · ${ph.processed?'TV colour settings applied':'as sent'}</span></div>`})();
  {const sn=j.sender||{},on=!!sn.streaming;
   $('snWho').textContent=on?(WHO[sn.kind]||sn.owner||'Other'):'Nobody';
   $('snSub').textContent=on?(sn.ip||'address not known')+' · '+(sn.fps?sn.fps+' frames a second':'counting…'):'no stream now';
@@ -553,7 +546,6 @@ $('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
   $('nums').hidden=!showNums;$('numsCopy').hidden=!showNums;if(showNums){numsText=numLines(j);$('nums').textContent=numsText}}
  const ka=(j.bridge||{}).keepalive;$('ka').setAttribute('aria-pressed',ka!=null&&ka<15);$('ka').disabled=ka==null;
  $('kaNote').textContent=ka==null?'diyHue not answering':ka<15?'On: a signal every '+ka+' s':'Off: every 15 s, like stock diyHue';
- $('cost').textContent=st.costUs?st.costUs.avg+' µs':'–';
  $('recinfo').textContent=st.record&&st.record.on?Math.round(st.record.bytes/1024)+' KB recorded':'Off';
  $('upd').textContent='diyHue bridge · updated '+new Date().toLocaleTimeString()}
 async function load(){if(busy||dirty||sending)return;try{const j=await api();if(!busy&&!dirty&&!sending)show(j)}catch(e){say(e.message,true)}}

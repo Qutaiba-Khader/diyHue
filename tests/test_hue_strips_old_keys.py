@@ -94,8 +94,15 @@ class OldKeysTests(unittest.TestCase):
         self.assertEqual(sorted(st["params"]), ["appAsSent", "briSync", "syncTypes"])
         self.assertNotIn("live", st["status"])
         self.assertNotIn("light", st["status"])
-        for k in ("streaming", "costUs", "frames", "error", "record", "strips"):
+        for k in ("streaming", "frames", "error", "record", "strips"):
             self.assertIn(k, st["status"])
+        self.assertNotIn("costUs", st["status"])   # owner 2026-12-26: "Where the colours go" is deleted with its cost line
+
+    def test_the_page_has_no_where_the_colours_go(self):
+        page = open(os.path.join(os.path.dirname(hs.__file__), "page.html"), encoding="utf-8").read()
+        for gone in ("Where the colours go", "Cost per frame", "'outs'", "'cost'", "costUs", ".out{", ".rate{"):
+            self.assertNotIn(gone, page, gone)
+        self.assertFalse(hasattr(self.box(), "cost_avg_us") or hasattr(self.box(), "cost_max_us"))
 
     def test_the_page_has_no_strip_brightness_card(self):
         page = PAGE.read_text(encoding="utf-8")

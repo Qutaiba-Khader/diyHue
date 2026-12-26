@@ -657,7 +657,7 @@ class Box:
         self.path = path
         self.lock = threading.Lock()
         self.params = default_params()
-        self.cost_avg_us, self.cost_max_us, self.frames = 0.0, 0.0, 0
+        self.frames = 0
         self.saved_error = ""
         self.rec_path, self.rec_file, self.rec_bytes, self.rec_note = None, None, 0, ""
         self.rec_lock = threading.Lock()
@@ -781,7 +781,6 @@ class Box:
     def apply(self, points, now=None):
         """The stream's points -> the points to show, or None when the box adjustments are off (show them as sent)."""
         # owner 2026-12-12: the tile of the type playing now decides (tv_spec_now): lit = TV formula, else as sent
-        t0 = time.perf_counter_ns()
         try:
             spec = tv_spec_now()
             if spec is None:
@@ -799,11 +798,7 @@ class Box:
                 return None   # NaN / inf from a broken spec: as sent
         except Exception:
             return None   # a spec tv_colour cannot use: as sent (never a dead receive thread)
-        us = (time.perf_counter_ns() - t0) / 1000.0
         self.frames += 1
-        self.cost_avg_us += (us - self.cost_avg_us) / min(self.frames, 200)
-        if us > self.cost_max_us:
-            self.cost_max_us = us
         return out
 
     def status(self, strips, now=None):
@@ -827,7 +822,6 @@ class Box:
         return {"params": params, "types": types, "typesToday": today, "typesError": terr, "syncbox": SYNCBOX.snapshot(),
                 "profiles": areas["profiles"].get(areas["inUse"], {}), "profilesError": self.profiles.error, "areas": areas,
                 "status": {"streaming": any(r["streaming"] for r in rows),
-                           "costUs": {"avg": round(self.cost_avg_us, 1), "max": round(self.cost_max_us, 1)},
                            "frames": self.frames, "error": self.saved_error,
                            "record": {"on": self.rec_file is not None, "bytes": self.rec_bytes, "file": self.rec_path or "",
                                       "note": self.rec_note},

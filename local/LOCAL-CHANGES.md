@@ -183,3 +183,4 @@ Owner: "tie the profiles to the area"; "make the Entertainment area switchable, 
 - Native gradient (#1220) is for lights of protocol `wled` only; there are none here. Our strips take gradient points through hue-strips already.
 - Web page files: diyHueUI v2.0.4 installed by hand 2026-12-23 07:38 (sha256 59fa62eb…). Old ones: Pi `/root/backups/ui-before-2.0.4/`.
 - `/opt/hue-strips/tv_colour.py`: White brightness dims white only (band 0.09-0.22), live since 2026-12-23 07:38.
+- 2026-12-26: `/opt/hue-strips/page.html` + `hue_strips.py`: the section "Where the colours go" is deleted with its cost line (`costUs`, the timer around `Box.apply`); "Around the TV" draws the box's 8 measured places (side bands 25 % deep, corners 35 % x 38 % as elbows).

@@ -150,6 +150,16 @@ class EightColours(unittest.TestCase):
             self.assertIn(here, PAGE, here)
         self.assertFalse(hasattr(hs, "PREVIEW_SAMPLES") or hasattr(hs, "PREVIEW_SIDES"))
 
+    def test_around_the_tv_draws_the_measured_places_with_elbow_corners(self):
+        shapes = PAGE.split("const SHAPE=[")[1].split("];")[0].replace("\n", "").replace(" '", "'").split("','")
+        self.assertEqual(len(shapes), 8)
+        for i in (0, 2, 4, 6):                       # a corner: six points, 35 % wide (56.4 of 160) and 38 % high (34.2 of 90)
+            self.assertEqual(sum(shapes[i].count(c) for c in "MHV"), 6, shapes[i])
+        for i in (1, 3, 5, 7):                       # a side: a plain bar 25 % deep (22.5 of 90, 40 of 160)
+            self.assertEqual(sum(shapes[i].count(c) for c in "MHV"), 4, shapes[i])
+        self.assertIn("M0 0H56.4V22.5H40V34.2H0Z", shapes[0])
+        self.assertNotIn("RING", PAGE)
+
 
 if __name__ == "__main__":
     unittest.main()
