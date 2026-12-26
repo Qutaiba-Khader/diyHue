@@ -53,7 +53,6 @@ h2{margin:0;font-size:20px;font-weight:700}
 .note{margin:0;font-size:13px;line-height:1.5;color:var(--mut)}
 .out{background:var(--tile);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .out .rate{font-size:13px;color:var(--acc);font-variant-numeric:tabular-nums}
-.sws{display:flex;gap:4px}.sws span{flex:1;height:24px;border-radius:6px}
 .lbl{font-size:12px;color:var(--mut)}
 button{font-family:inherit;touch-action:manipulation}
 .tys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -66,8 +65,15 @@ button{font-family:inherit;touch-action:manipulation}
 section.ty{padding:16px;gap:12px}
 section.sec{padding:16px;gap:8px}
 #tyName{font-size:26px}
-.pv{display:grid;grid-template-columns:44px repeat(4,minmax(0,1fr));gap:6px;align-items:center;font-size:12px;color:#b9b3cf}
-.pv .c{text-align:center}.pv i{display:block;height:36px;border-radius:8px;background:#0f1219}
+.pvt{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pvt button{height:52px;border-radius:14px;font-size:15px;font-weight:700;background:#1c2030;border:2px solid #2c3246;color:#e8eaf0}
+.pvt button[aria-pressed="true"]{background:#12302a;border-color:#7fe0c8;color:#7fe0c8}
+.pv{display:flex;flex-direction:column;gap:8px;background:#141124;border:1px solid #3a3260;border-radius:16px;padding:12px 10px;font-size:13px;font-weight:600;color:#b9b3cf}
+.pv[hidden]{display:none}
+.pv .r8{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}.pv .r8 b{text-align:center;font-size:15px}
+.pv .r8 i{display:block;height:44px;border-radius:9px}
+.pv .ring{display:grid;grid-template-columns:56px minmax(0,1fr) 56px;grid-template-rows:34px 96px 34px;gap:5px}
+.pv .ring i{display:block;border-radius:9px}.pv .ring em{display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;background:#05060a;border:2px solid #4a4370;border-radius:8px}
 .pv i.none{background:repeating-linear-gradient(45deg,#1c2030,#1c2030 6px,#151821 6px,#151821 12px)}
 #tyMsg{min-width:0;font-size:13px;color:var(--acc);overflow-wrap:anywhere}#tyMsg.bad{color:#ff9aa5;font-weight:600}
 #undo{flex:none;height:48px;padding:0 20px;border-radius:14px;border:1px solid var(--btnline);font-size:15px;font-weight:600;background:var(--btn);color:var(--fg);cursor:pointer}
@@ -82,7 +88,7 @@ section.sec{padding:16px;gap:8px}
 .rw{background:var(--tile);border-radius:14px;padding:6px;display:flex;flex-direction:column;gap:6px}
 .rw>div{display:flex;align-items:center;gap:6px}
 .rw.p{padding-left:12px}
-.rw .two{display:flex;width:40px;height:40px;flex:none;border-radius:10px;overflow:hidden}.rw .two i{flex:1;display:block}
+
 .rw .nm{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
 button.nm{height:48px;border:0;background:transparent;color:var(--fg);text-align:left;padding:0 4px;cursor:pointer}
 .rw .nm b{font-size:15px;font-weight:600}.rw .nm small{font-size:12px;color:#a5abbc}
@@ -154,10 +160,6 @@ button.mini span{display:flex;justify-content:space-between;width:100%}
   <div class="mini"><span>☀️ Brightness</span><b id="snBri">–</b><small id="snBriSub">–</small></div>
  </div>
  <div id="asMsg" role="status" hidden></div>
- <div style="display:flex;flex-direction:column;gap:6px">
-  <span class="lbl">From the box</span><div class="sws" id="before" aria-hidden="true"></div>
-  <span class="lbl">To the lights</span><div class="sws" id="after" aria-hidden="true"></div>
- </div>
 </section>
 
 <section aria-label="Pick a type" class="sec" style="gap:12px">
@@ -177,10 +179,15 @@ button.mini span{display:flex;justify-content:space-between;width:100%}
   <div style="min-width:0"><h2 id="tyName">–</h2><span class="sub" id="tyState" style="color:#b9b3cf">–</span></div>
   <button class="sw" id="tyOn" type="button" aria-pressed="false" aria-label="Use these colours for this type"><i></i></button>
  </div>
- <div class="pv" id="pv">
-  <span></span><span class="c">Left</span><span class="c">Top</span><span class="c">Right</span><span class="c">Bottom</span>
-  <span>Box</span><i id="pb0" class="none" aria-hidden="true"></i><i id="pb1" class="none" aria-hidden="true"></i><i id="pb2" class="none" aria-hidden="true"></i><i id="pb3" class="none" aria-hidden="true"></i>
-  <span>Lights</span><i id="pl0" class="none" aria-hidden="true"></i><i id="pl1" class="none" aria-hidden="true"></i><i id="pl2" class="none" aria-hidden="true"></i><i id="pl3" class="none" aria-hidden="true"></i>
+ <div class="pvt" role="group" aria-label="How the colours are shown"><button type="button" id="pvRows" aria-pressed="true">▤ Rows</button><button type="button" id="pvTv" aria-pressed="false">📺 Around the TV</button></div>
+ <div class="pv" id="pvR">
+  <div class="r8" aria-hidden="true"><b title="Top left">↖</b><b title="Top">↑</b><b title="Top right">↗</b><b title="Right">→</b><b title="Bottom right">↘</b><b title="Bottom">↓</b><b title="Bottom left">↙</b><b title="Left">←</b></div>
+  <span>📥 From the box · before</span><div class="r8" id="pbR" aria-hidden="true"></div>
+  <span>💡 To the lights · after</span><div class="r8" id="plR" aria-hidden="true"></div>
+ </div>
+ <div class="pv" id="pvT" hidden>
+  <span>📥 From the box · before</span><div class="ring" id="pbT" aria-hidden="true"></div>
+  <span>💡 To the lights · after</span><div class="ring" id="plT" aria-hidden="true"></div>
  </div>
  <span class="sub" id="pvNote" style="color:#b9b3cf" hidden></span>
  <div class="row"><span role="status" id="tyMsg">Every change is saved by itself</span><button type="button" id="undo" disabled>Undo</button></div>
@@ -311,7 +318,7 @@ let T=null,TODAY=null,sel=null,dirty=null,hist=[],openCol=null,secs={P:true},pfM
 const ic=d=>`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="${d}"/></svg>`,MINUS=ic('M5 12h14'),PLUS=ic('M5 12h14M12 5v14');
 
 const stepRow=(k,cls)=>{const S=STEP[k];return `<button class="rs" type="button" id="r-${k}" data-reset="${k}" hidden aria-label="${S[0]} back to default" title="Back to default">↺</button><button class="pm s" type="button" data-k="${k}" data-d="-1" aria-label="${S[0]} less">${MINUS}</button><span class="val${cls||''}" id="v-${k}">–</span><button class="pm s" type="button" data-k="${k}" data-d="1" aria-label="${S[0]} more">${PLUS}</button>`};
-$('rowsC').innerHTML=COL.map(([k,n,l,r])=>`<div class="rw"><div><span class="two" aria-hidden="true"><i id="cb-${k}"></i><i id="ca-${k}"></i></span><button type="button" class="nm" data-open="${k}" aria-expanded="false" aria-controls="lr-${k}"><b>${n}</b><small id="lt-${k}">no lean</small></button>${stepRow(k)}</div><div class="lean" id="lr-${k}" hidden><button type="button" data-lean="${k}" data-d="-5" aria-label="Lean ${n} toward ${l}">← ${l}</button><button type="button" data-lean="${k}" data-d="5" aria-label="Lean ${n} toward ${r}">${r} →</button></div></div>`).join('');
+$('rowsC').innerHTML=COL.map(([k,n,l,r])=>`<div class="rw"><div><button type="button" class="nm" data-open="${k}" aria-expanded="false" aria-controls="lr-${k}"><b>${n}</b><small id="lt-${k}">no lean</small></button>${stepRow(k)}</div><div class="lean" id="lr-${k}" hidden><button type="button" data-lean="${k}" data-d="-5" aria-label="Lean ${n} toward ${l}">← ${l}</button><button type="button" data-lean="${k}" data-d="5" aria-label="Lean ${n} toward ${r}">${r} →</button></div></div>`).join('');
 $('rowsW').innerHTML=Object.keys(WHOLE).map(k=>`<div class="rw p"><div><span class="nm"><b>${WHOLE[k][0]}</b><small>${WHOLE[k][1]}</small></span>${stepRow(k,' w')}</div></div>`).join('');
 $('rowsD').innerHTML=Object.keys(DIM).map(k=>`<div class="rw p"><div><span class="nm"><b>${DIM[k][0]}</b><small>${DIM[k][1]}</small></span>${stepRow(k,' w')}</div></div>`).join('');
 $('rowsL').innerHTML=LIGHTS.map(([k,n])=>`<div class="rw p"><div><span class="nm"><b>${n}</b></span>${stepRow('b_'+k)}</div></div>`).join('');
@@ -465,11 +472,16 @@ function pfClick(b,d){const q=P&&P.profiles&&P.profiles[sel];if(!q)return true;c
  else if(b.id==='pfBack'){if(!confirm('Drop the '+ch+' change'+(ch>1?'s':'')+' and go back to profile '+q.active+' as saved?'))return true;pf({op:'revert'},'Back to profile '+q.active+' as saved')}
  else if(b.id==='pfNew'){const nm=prompt('Name for the new profile (empty = the next number)','');if(nm===null)return true;pf(Object.assign({op:'new'},nm.trim()?{name:nm.trim()}:{}),'New profile made from the current values')}
  else return false;return true}
-function drawPv(){const v=pv&&pv.type===sel?pv:null,sd=v&&v.sides;
- for(let i=0;i<4;i++){const s=sd&&sd[i],b=$('pb'+i),l=$('pl'+i);if(s&&s.box&&s.lights){b.className='';l.className='';b.style.background=css(s.box);l.style.background=css(s.lights)}else{b.className='none';l.className='none';b.style.background='';l.style.background=''}}
- const n=$('pvNote');if(!v){n.hidden=true}else if(!sd){n.hidden=false;n.textContent='No picture from the box yet: the preview shows when sync runs'}
- else if(!v.live){const a=v.ageS||0;n.hidden=false;n.textContent='Sync is not running: the last picture, '+(a<90?Math.round(a)+' s':a<5400?Math.round(a/60)+' min':Math.round(a/3600)+' h')+' old'}else n.hidden=true;
- if(v&&v.samples)v.samples.forEach(x=>{const b=$('cb-'+x.name),a=$('ca-'+x.name);if(b){b.style.background=css(x.box);a.style.background=css(x.lights)}})}
+const RING=[0,1,2,7,-1,3,6,5,4];let pvTv=false;
+function drawPv(){const v=pv&&pv.type===sel?pv:null,pl=v&&v.places,any=pl&&pl.some(x=>x.box);
+ const cell=(i,k)=>{const x=pl&&pl[i],c=x&&x[k];return c?`<i style="background:${css(c)}"></i>`:'<i class="none"></i>'};
+ const row=k=>RING.filter(i=>i>=0).sort((a,b)=>a-b).map(i=>cell(i,k)).join(''),ring=k=>RING.map(i=>i<0?'<em>TV</em>':cell(i,k)).join('');
+ $('pbR').innerHTML=row('box');$('plR').innerHTML=row('lights');$('pbT').innerHTML=ring('box');$('plT').innerHTML=ring('lights');
+ $('pvR').hidden=pvTv;$('pvT').hidden=!pvTv;$('pvRows').setAttribute('aria-pressed',!pvTv);$('pvTv').setAttribute('aria-pressed',pvTv);
+ const n=$('pvNote');if(!v){n.hidden=true}else if(!pl){n.hidden=false;n.textContent='No picture from the box yet: the colours show when sync runs'}
+ else if(!any){n.hidden=false;n.textContent='The places of the lights in area '+(v.area||'?')+' could not be read: no colours shown'}
+ else if(!v.live){const a=v.ageS||0;n.hidden=false;n.textContent='Sync is not running: the last picture, '+(a<90?Math.round(a)+' s':a<5400?Math.round(a/60)+' min':Math.round(a/3600)+' h')+' old'}else n.hidden=true}
+$('pvRows').onclick=()=>{pvTv=false;drawPv()};$('pvTv').onclick=()=>{pvTv=true;drawPv()};
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P)return;const d=b.dataset;
  if(asClick(b,d)||cpClick(b,d)||pfClick(b,d))return;
  if(d.ty){if(T&&T[d.ty]&&d.ty!==sel){sel=d.ty;openCol=null;pfMenu=null;cf={a:'',t:null,pick:null};cpUndo=null;draw();load()}}
@@ -504,7 +516,6 @@ function copyNums(){const t=numsText;const done=()=>say('Copied');
  if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(done,()=>say('Not copied',true));return}
  const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();ok?done():say('Not copied: select the numbers by hand',true)}
 const WHO={syncbox:'Sync Box',tv:'TV app'};
-function sws(cs){return (cs||[]).map(c=>`<span style="background:rgb(${c[0]},${c[1]},${c[2]})"></span>`).join('')}
 function show(j){P=j;if(j.areas&&areaWas!==j.areas.inUse){if(areaWas!==null){hist=[];cpUndo=null;pfKey='';cpKey=''}areaWas=j.areas.inUse}const p=j.params,s=j.syncbox||{},st=j.status||{};
  if(j.types&&!dirty&&!sending){T=j.types;TODAY=j.typesToday||null}
  if(!sel&&T){sel=T[j.tvgate]?j.tvgate:'sdr';setTimeout(load,0)}
@@ -522,13 +533,11 @@ $('rec').setAttribute('aria-pressed',!!(st.record&&st.record.on));
  const c=s.content||{},fmt=(c.format||'').toUpperCase();
  $('sbSig').textContent=c.width?(fmt||'–'):'nothing';$('sbIn').textContent=s.inputName||s.input||'–';
  const on=!!s.syncActive;$('syncPill').className='pill'+(on?' on':'');$('syncTxt').textContent=s.ok===false?'Box not answering':(on?'Sync on':'Sync off');
- const first=(st.strips||[]).find(x=>x.streaming)||(st.strips||[])[0];$('before').innerHTML=sws(first&&first.in);$('after').innerHTML=sws(first&&first.out);
- $('outs').innerHTML=(st.strips||[]).map(x=>`<div class="out"><div class="row"><b>${x.name}</b><span class="rate">${x.streaming?Math.round(x.fpsOut)+'/s':'idle'}</span></div><span class="lbl">from the box</span><div class="sws" aria-hidden="true">${sws(x.in)}</div><span class="lbl">to the strip</span><div class="sws" aria-hidden="true">${sws(x.out)}</div></div>`).join('')+
+ $('outs').innerHTML=(st.strips||[]).map(x=>`<div class="out"><div class="row"><b>${x.name}</b><span class="rate">${x.streaming?Math.round(x.fpsOut)+'/s':'idle'}</span></div></div>`).join('')+
   (()=>{const ph=j.philips,sn=j.sender||{},head=r=>`<div class="out"><div class="row"><b>Philips lights (Hue Bridge Pro)</b><span class="rate">${r}</span></div>`;
    if(!ph)return head(sn.forward?'live':'idle')+`<span class="lbl">Measuring is off</span></div>`;
    if(!ph.live)return head('idle')+`<span class="lbl">Nothing goes to the real bridge now</span></div>`;
-   const has=ph.channels.some(c=>c.in);
-   return head(ph.fpsOut+'/s')+`<span class="lbl">from the box${has?'':' · waiting for the bridge'}</span><div class="sws" aria-hidden="true">${sws(ph.channels.map(c=>c.in||[28,32,48]))}</div><span class="lbl">to the lights · ${ph.channels.length} points · ${ph.processed?'TV colour settings applied':'as sent'}</span><div class="sws" aria-hidden="true">${sws(ph.channels.map(c=>c.out))}</div></div>`})();
+   return head(ph.fpsOut+'/s')+`<span class="lbl">${ph.channels.length} points · ${ph.processed?'TV colour settings applied':'as sent'}</span></div>`})();
  {const sn=j.sender||{},on=!!sn.streaming;
   $('snWho').textContent=on?(WHO[sn.kind]||sn.owner||'Other'):'Nobody';
   $('snSub').textContent=on?(sn.ip||'address not known')+' · '+(sn.fps?sn.fps+' frames a second':'counting…'):'no stream now';

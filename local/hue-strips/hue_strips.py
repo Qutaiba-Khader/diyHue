@@ -58,10 +58,13 @@ TYPE_NAMES = ("sdr", "hdr10", "hlg", "hdr10plus", "hdrxbox")   # the types with 
 # The Philips lights of the page's "Each light" -> their channels in the forward to the Hue Bridge Pro
 # (0 Top centre, 1-3 backlight left side, 4-6 backlight right side, 7 Bottom, 8 Left strip, 9 Right strip).
 PRO_CHANNELS = {"top": (0,), "bl": (1, 2, 3), "br": (4, 5, 6), "bot": (7,), "ls": (8,), "rs": (9,)}
-# The page's preview: side -> (the box's channel in the diyHue area "TV channels", the forward's channel)
-PREVIEW_SIDES = (("Left", 11, 8), ("Top", 12, 0), ("Right", 10, 9), ("Bottom", 1, 7))
-PREVIEW_SAMPLES = {"red": (200, 60, 40), "orange": (220, 130, 45), "skin": (190, 145, 120), "yellow": (215, 205, 60),
-                   "green": (60, 180, 70), "cyan": (60, 180, 185), "blue": (45, 70, 200), "purple": (160, 70, 200)}
+# The page's 8 colours (2026-12-26): the eight places the box reads on the picture, clockwise from the top left, each with
+# the forward's channel that carries that place on the Hue Bridge Pro (its own brightness of "Each light").
+PLACES = (("Top left", 3), ("Top", 0), ("Top right", 4), ("Right", 5),
+          ("Bottom right", 6), ("Bottom", 7), ("Bottom left", 1), ("Left", 2))
+PLACE_EDGE = 0.2   # a position nearer than this to the middle of an axis is "centre" on that axis
+GROUPS_FILE = os.environ.get("HUE_STRIPS_GROUPS_FILE", "/opt/hue-emulator/config/groups.yaml")   # diyHue's areas (read only)
+LIGHTS_FILE = os.environ.get("HUE_STRIPS_LIGHTS_FILE", "/opt/hue-emulator/config/lights.yaml")
 PREVIEW_LIVE_S = 3.0   # a box frame older than this is "the last picture", not a live one
 NEUTRAL_SPEC = {"schema": 1, "mode": "sdr", "hdrBoost": {"on": False},
                 "colour": {"contrastPct": 100, "gains": [1, 1, 1], "depthPct": 100, "depth7": [100] * 7, "gamutFit": True}}
@@ -1436,9 +1439,10 @@ def tv_spec_now(now=None):
     return out
 
 
-def read_box_frame(path=None, now=None):
-    """diyHue's last box frame (FRAME_FILE, written twice a second while a stream runs) -> ({channel: [r, g, b]
-    0..255 with fractions}, its age in seconds), or (None, None) when there is none that can be read."""
+def read_box_frame(meta, path=None, now=None):
+    """diyHue's last box frame (FRAME_FILE, written five times a second while a stream runs) -> ({channel: [r, g, b]
+    0..255 with fractions}, its age in seconds), or (None, None) when there is none that can be read.
+    meta: the caller's dict, it gets "area" and "channels" [(channel, light name, segment)] in the frame's own order."""
     try:
         path = path or FRAME_FILE
         age = (time.time() if now is None else now) - os.stat(path).st_mtime
@@ -1446,14 +1450,89 @@ def read_box_frame(path=None, now=None):
             d = json.load(f)
         if d.get("colorspace") != "rgb":
             return None, None
-        ch = {}
+        ch, order = {}, []
         for c in d["channels"]:
             rgb = [min(255.0, max(0.0, float(x) / 257.0)) for x in c["raw16"][:3]]
             if len(rgb) == 3 and all(x == x for x in rgb):
                 ch[int(c["ch"])] = rgb
+                order.append((int(c["ch"]), c.get("light"), c.get("seg")))
+        meta.update(area=d.get("area"), channels=order)
         return ch, max(0.0, age)
     except Exception:
         return None, None
+
+
+def place_of(x, z):
+    """A channel's position in its area -> the number of its place in PLACES (0..7), or None for the very middle."""
+    col = 0 if x <= -PLACE_EDGE else 2 if x >= PLACE_EDGE else 1
+    row = 0 if z >= PLACE_EDGE else 2 if z <= -PLACE_EDGE else 1
+    return {(0, 0): 0, (1, 0): 1, (2, 0): 2, (2, 1): 3, (2, 2): 4, (1, 2): 5, (0, 2): 6, (0, 1): 7}.get((col, row))
+
+
+AREAS_READER = r"""
+import json, sys, yaml
+L = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+groups = yaml.load(open(sys.argv[1]), Loader=L) or {}
+lights = yaml.load(open(sys.argv[2]), Loader=L) or {}
+out = {}
+for g in groups.values():
+    if isinstance(g, dict) and g.get("type") == "Entertainment":
+        rows = []
+        for lid, spots in (g.get("locations") or {}).items():
+            name = (lights.get(lid) or lights.get(str(lid)) or {}).get("name")
+            for seg, p in enumerate(spots or []):
+                rows.append([name, seg, float(p.get("x", 0)), float(p.get("z", 0))])
+        out[str(g.get("name"))] = rows
+print(json.dumps(out))
+"""
+AREAS_READ_TIMEOUT_S = 20.0   # the reader process is given up after this
+
+
+class AreaPlaces:
+    """Where each channel of an entertainment area sits: {(light name, segment): place number}, from diyHue's own
+    saved areas (GROUPS_FILE, LIGHTS_FILE), read only. Nothing waits for it: when one of the two files changed, a
+    process of its own reads them (so this service's threads never spend time on it) and the answer is used from
+    the next request on; until then the last known places are given (none the first time)."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.key, self.areas, self.busy = None, {}, None
+
+    def of(self, area, wait=False):
+        try:
+            key = (os.stat(GROUPS_FILE).st_mtime_ns, os.stat(LIGHTS_FILE).st_mtime_ns)
+        except OSError:
+            return {}
+        with self.lock:
+            if key != self.key and self.busy is None:
+                self.busy = threading.Thread(target=self.read, args=(key,), daemon=True)
+                self.busy.start()
+            busy = self.busy
+        if wait and busy is not None:   # the tests only
+            busy.join()
+        with self.lock:
+            return self.areas.get(area) or {}
+
+    def read(self, key):
+        areas = {}
+        try:
+            import subprocess
+            r = subprocess.run([sys.executable, "-c", AREAS_READER, GROUPS_FILE, LIGHTS_FILE], capture_output=True,
+                               timeout=AREAS_READ_TIMEOUT_S, text=True)
+            for area, rows in json.loads(r.stdout).items():
+                places = {}
+                for name, seg, x, z in rows:
+                    n = place_of(x, z)
+                    if name is not None and n is not None:
+                        places[(name, seg)] = n
+                areas[area] = places
+        except Exception:
+            areas = {}   # unreadable: no places, so the page shows no colours and says so; read again at the next change
+        with self.lock:
+            self.key, self.areas, self.busy = key, areas, None
+
+
+AREA_PLACES = AreaPlaces()
 
 
 class Measure:
@@ -1581,15 +1660,17 @@ def prep_live(prep, ty, t, now=None):
 
 
 def preview(box, t, now=None):
-    """The page's preview for one type, with the very code the lights use: the box's last colours for four sides
-    as they come in and as that type's values would send them to the Philips lights (both with the general
-    brightness, so only the type's own work differs), and one sample of each of the eight colours before / after."""
+    """The page's 8 colours for one type, with the very code the lights use: for each of the eight places the box
+    reads on the picture, the colour as it arrived from the box ("box", untouched) and as that type's values send it
+    on ("lights"). The first channel of the frame that sits at a place stands for it (channels at one place carry
+    the same colour). One of our own strips: its own brightness in the area; a Philips light: the forward's channel
+    of that place and the Philips lights' general brightness."""
     if t not in TYPE_NAMES:
         return None
     on = bool({**SYNC_TYPES_DEFAULT, **(box.params.get("syncTypes") or {})}.get(t, True))
     base = tv_spec(now) or TV_SPEC["spec"] or NEUTRAL_SPEC
     r1 = lambda c: [round(x, 1) for x in c]
-    out = {"type": t, "on": on, "live": False, "ageS": None, "sides": None, "samples": None}
+    out = {"type": t, "on": on, "live": False, "ageS": None, "area": None, "places": None}
     try:
         prep = tv_colour.prepare(dict(base, type=box.types.block(t)))
     except Exception:
@@ -1600,19 +1681,25 @@ def preview(box, t, now=None):
     prep_live(prep, box.types.block(t), t, now)
     k = philips_bri_factor()
     k = k if isinstance(k, (int, float)) and 0 < k < 100 else 1.0
-    out["samples"] = [{"name": n, "box": list(c), "lights": r1(tv_colour.run(prep, *map(float, c)) if on else c)}
-                      for n, c in ((n, PREVIEW_SAMPLES[n]) for n in tv_colour.COLOURS)]
-    ch, age = read_box_frame()
+    meta = {}
+    ch, age = read_box_frame(meta)
     if ch:
-        sides = []
-        for name, src, fwd in PREVIEW_SIDES:
-            c = ch.get(src)
-            if c is None:
-                sides.append({"name": name, "box": None, "lights": None})
+        where = AREA_PLACES.of(meta.get("area"))
+        own = {st.name: st for st in STRIPS}
+        places = [{"name": name, "box": None, "lights": None} for name, _ in PLACES]
+        for cid, light, seg in meta.get("channels") or []:
+            n = where.get((light, seg))
+            if n is None or places[n]["box"] is not None:
                 continue
-            sides.append({"name": name, "box": r1(tv_colour.as_sent(c[0], c[1], c[2], k)),
-                          "lights": r1(tv_colour.run(prep, c[0], c[1], c[2], fwd, k) if on else tv_colour.as_sent(c[0], c[1], c[2], k))})
-        out.update(sides=sides, ageS=round(age, 1), live=age <= PREVIEW_LIVE_S)
+            c = ch[cid]
+            if light in own:
+                eq = own[light].eq_now
+                sent = tv_colour.run(prep, c[0], c[1], c[2]) if on else c
+                sent = [v * eq for v in sent] if eq < 1.0 else sent
+            else:
+                sent = tv_colour.run(prep, c[0], c[1], c[2], PLACES[n][1], k) if on else tv_colour.as_sent(c[0], c[1], c[2], k)
+            places[n].update(box=r1(c), lights=r1(sent))
+        out.update(places=places, area=meta.get("area"), ageS=round(age, 1), live=age <= PREVIEW_LIVE_S)
     return out
 
 
